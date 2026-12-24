@@ -155,7 +155,7 @@ def test_convert_folder_batch(folder, capsys):
     assert [r["ok"] for r in j["results"]] == [True, True, False]
     assert "input_problems" in j["results"][2]
     out = folder / "data" / "tenugui_out"
-    assert sorted(p.name for p in out.iterdir()) == [
+    assert sorted(p.name for p in out.iterdir() if p.name != ".gitignore") == [
         "a_tenugui.csv", "a_tenugui.html", "a_tenugui.json", "b_tenugui.csv", "b_tenugui.html", "b_tenugui.json"]
     code = main(["convert", str(folder / "data"), "-c", str(folder / "r.toml")])     # 2回目: tenugui_out の中は拾わない
     text = capsys.readouterr().out

@@ -22,6 +22,8 @@ from .core import (ConfigError, check_header, config_from_dict, convert_rows, di
                    read_csv, read_input, uniquify, write_csv, write_report)
 from .corrections import KIND_LABEL, Provenance, corrections_path, key_notes
 from .export import export_tables
+from .mask import MASKED_HEADER, masked_survey, masked_table, read_names, unmask_toml, write_names
+from .outdir import OUT_DIR_NAME, default_out_dir, make_out_dir
 
 SCHEMA = "tenugui.{}/1"
 
@@ -131,13 +133,6 @@ def _group_lines(groups: list[dict], limit: int = 10) -> list[str]:
 
 
 # ---------------------------------------------------------------- convert
-OUT_DIR_NAME = "tenugui_out"
-
-
-def default_out_dir(input_path: str | Path) -> Path:
-    return Path(input_path).resolve().parent / OUT_DIR_NAME
-
-
 def _same_file(a: str | Path, b: str | Path) -> bool:
     """同じファイルを指しているか（相対・絶対、.. 、リンク、大文字小文字を区別しないOSの綴り違いを含む）。"""
     a, b = Path(a), Path(b)
@@ -196,7 +191,7 @@ def resolve_output(input_path: str, output: str | None, out_dir: str | None, sta
                            "レポートを書くため、CSV が上書きされてしまいます（例: -o 結果.csv）"])
     for f in output_files(out):
         guard_output(f, [("入力ファイル", input_path), *(protect or [])])
-    out.parent.mkdir(parents=True, exist_ok=True)
+    make_out_dir(out.parent)
     return out
 
 
@@ -394,7 +389,64 @@ def cmd_verify(args) -> int:
 
 
 # ---------------------------------------------------------------- survey / draft / try / lock
+def _survey_masked(args) -> int:
+    """実際の値と列名を出さない集計。エラーの文にも出さない。"""
+    cfg = _cfg(args)
+    try:
+        header, rows, enc = read_input(args.input, cfg, args.column or ())
+    except ConfigError:
+        raise ConfigError(["入力CSVを読めませんでした。理由の説明に見出しが入ることがあるので、ここには出しません。"
+                           "手元で、--mask を付けずに同じコマンドを実行して確かめてください"]) from None
+    _note_encoding(enc)
+    cols, names = masked_survey(cfg, header, rows, only=args.column, show=args.show, show_names=args.show_names,
+                                all_columns=args.all, top=args.top)
+    if args.output:
+        guard_output(args.output, [("入力ファイル", args.input), *protected_files(args)])
+    if names:
+        write_names(args.input, names)
+        print("列名の対応表を、入力CSVのあるフォルダの tenugui_out に書きました（名前の最後が _columns.csv）。"
+              "本当の列名が入っているので、渡さないでください", file=sys.stderr)
+    if args.output:
+        files = export_tables(args.output, [("形（伏せ字）", MASKED_HEADER, masked_table(cols))])
+        if args.format == "json":
+            _json({"schema": SCHEMA.format("export"), "files": [str(f) for f in files]})
+        else:
+            print("伏せた集計を書き出しました → " + ", ".join(map(str, files)))
+        return 0
+    if args.format == "json":
+        _json({"schema": SCHEMA.format("survey_masked"), "rows": len(rows), "names_masked": bool(names), "columns": cols})
+        return 0
+    print(f"{len(rows)} 行。伏せた集計（例は形から作った架空の値。実際の値ではありません）: {len(cols)} 列")
+    for c in cols:
+        v = c["variant_groups"]
+        print(f"== {c['column']}: 値あり {c['filled']} / 種類 {c['distinct']} / 形 {c['shape_count']} 種"
+              + (f" / NG {c['ng']}" if c["ng"] else "")
+              + (f" / 表記ゆれの候補 {v['exact'] + v['similar']} 組" if v["exact"] + v["similar"] else "")
+              + ("" if c["masked"] else "  ※実際の値"))
+        for s in c["shapes"]:
+            print(f"  {s['count']:6d}  {s['shape']}    {'架空の例' if c['masked'] else '例'} {s['examples'][0]}")
+    return 0
+
+
+def cmd_unmask(args) -> int:
+    try:
+        text = Path(args.rules).read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ConfigError([f"設定ファイルを UTF-8 として読めません: {args.rules}"]) from None
+    new, used = unmask_toml(text, read_names(args.names))
+    out = Path(args.output) if args.output else Path(args.names).resolve().parent / f"{Path(args.rules).stem}_named.toml"
+    guard_output(out, [("対応表", args.names), ("元のルール", args.rules)])
+    make_out_dir(out.parent)
+    out.write_bytes(new.encode("utf-8"))
+    print(f"列名を {len(used)} 個戻しました → {out}（check で確かめてから使ってください）")
+    return 0
+
+
 def cmd_survey(args) -> int:
+    if args.mask:
+        return _survey_masked(args)
+    if args.show or args.show_names:
+        raise ConfigError(["--show と --show-names は --mask といっしょに使います"])
     cfg = _cfg(args)
     header, rows, enc = read_input(args.input, cfg, args.column or ())
     _note_encoding(enc)
@@ -457,7 +509,7 @@ def cmd_draft(args) -> int:
         return 0
     out = Path(args.output) if args.output else default_out_dir(args.input) / "draft.toml"
     guard_output(out, [("入力ファイル", args.input), *protected_files(args)])
-    out.parent.mkdir(parents=True, exist_ok=True)
+    make_out_dir(out.parent)
     out.write_text(text, encoding="utf-8")
     print(f"下書きを書きました → {out}（check で検証してから使ってください）")
     return 0
@@ -734,8 +786,18 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--format", choices=["text", "json"], default="text")
     s.add_argument("-o", "--output", metavar="FILE",
                    help="概況（UIの「形」タブと同じ表）を書き出す。.xlsx なら Excel、それ以外は CSV（utf-8-sig）")
+    s.add_argument("--mask", action="store_true",
+                   help="実際の値と列名を出さず、伏せた形・件数・架空の例だけを出す（列名の対応表は tenugui_out に残す）")
+    s.add_argument("--show", metavar="COLUMN", action="append", help="--mask で、値と列名を見せてよい列（複数可）")
+    s.add_argument("--show-names", action="store_true", help="--mask で、列名は伏せない")
     _cor(s)
     s.set_defaults(fn=cmd_survey)
+
+    um = sub.add_parser("unmask", help="survey --mask をもとに作ったルールTOMLの 列1、列2 … を、本当の列名に戻す")
+    um.add_argument("rules", help="列N で書かれたルールTOML")
+    um.add_argument("--names", required=True, metavar="CSV", help="survey --mask が書いた対応表（tenugui_out/<入力名>_columns.csv）")
+    um.add_argument("-o", "--output", help="既定: 対応表と同じフォルダの <ルール名>_named.toml")
+    um.set_defaults(fn=cmd_unmask)
 
     d = sub.add_parser("draft", help="CSVの実態からルールTOMLの下書きを作る")
     d.add_argument("input")

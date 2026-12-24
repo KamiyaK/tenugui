@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
+from .outdir import make_out_dir
 from .core import (PRESETS, Config, ConfigError, FieldRule, Issue, _apply_field, _is_reserved, check_header, compile_pattern,
                    config_from_dict, is_case_warn_code, is_ignored_column, is_null,
                    convert_rows, select_case, shape_of, survey as _survey, uniquify)
@@ -613,10 +614,10 @@ def _draft_quantity(cfg, col, vals, total):
     return body, why, f"数量（{to} にそろえる）"
 
 
-def _draft_synonyms(col, vals):
-    """表記ゆれの列。(同義語表, field, 要確認の理由, 注記) か None。"""
-    groups: list[tuple[str, list[str], str]] = []      # (正しい表記, ゆれ, exact/similar)
-    notes: list[str] = []
+def synonym_groups(vals: Counter) -> tuple[list[tuple[str, list[str], str]], list[tuple[str, str]]]:
+    """同じものらしい書き方の組 [(正しい表記, ゆれ, exact/similar)] と、似ているが束ねなかった [(値, 似ている相手)]。"""
+    groups: list[tuple[str, list[str], str]] = []
+    apart: list[tuple[str, str]] = []
     for c in synonym_candidates(vals):
         members = [c["canonical"], *c["variants"]]
         buckets: dict[str, list[str]] = {}
@@ -628,13 +629,19 @@ def _draft_synonyms(col, vals):
             if _alnum_only_diff(ck, k):      # 英数字だけの違いは別物とみなし、束ねない
                 canon = max(vs, key=lambda v: (vals[v], -len(v)))
                 groups.append((canon, [v for v in vs if v != canon], "exact"))
-                notes.append(_c(f"# {col}: {canon!r} は {c['canonical']!r} と似ているが、英数字だけの違いなので別物として扱った"))
+                apart.append((canon, c["canonical"]))
             else:
                 main += vs
         canon = max(main, key=lambda v: (vals[v], -len(v)))
         kind = "exact" if len({fold_key(v) for v in main}) == 1 else "similar"
         groups.append((canon, [v for v in main if v != canon], kind))
-    groups = [g for g in groups if g[1]] + [g for g in groups if not g[1]]
+    return [g for g in groups if g[1]] + [g for g in groups if not g[1]], apart
+
+
+def _draft_synonyms(col, vals):
+    """表記ゆれの列。(同義語表, field, 要確認の理由, 注記) か None。"""
+    groups, apart = synonym_groups(vals)
+    notes = [_c(f"# {col}: {a!r} は {b!r} と似ているが、英数字だけの違いなので別物として扱った") for a, b in apart]
     if not any(g[1] for g in groups):
         return None
     listed = {v for g in groups if g[1] for v in (g[0], *g[1])}
@@ -717,6 +724,9 @@ def _composite_candidates(cfg, col, vals, taken_base):
     return cands
 
 
+_NO_VALUES = re.compile(r"(?<=case にできなかった形) .*|(?<=そろえられない単位) .*", re.S)
+
+
 def draft_toml(cfg: Config, header: list[str], rows: list[list[str]]) -> str:
     """CSVの実態からルールの下書きを作る。必ず人/agentが見直し、check で検証すること。
 
@@ -744,7 +754,8 @@ def draft_toml(cfg: Config, header: list[str], rows: list[list[str]]) -> str:
             res = tryit(blocks_syn + block)
             bad = res is None or res["errors"] or res["warnings"]
             flag = "要確認" if (why or bad) else "ルール"
-            index.append(_c(f"#   {col}: {flag} — {label}" + (f"（{'; '.join(why)}）" if why else "")))
+            brief = [_NO_VALUES.sub("", w) for w in why]       # 一覧には実際の値を出さない（値は各ルールの所に書く）
+            index.append(_c(f"#   {col}: {flag} — {label}" + (f"（{'; '.join(brief)}）" if brief else "")))
             if blocks_syn:
                 syn_blocks.append(blocks_syn)
             field_blocks.append(block + "".join(_c(f"# 要確認: {w}") + "\n" for w in why) + _tried(res))
@@ -785,12 +796,13 @@ def draft_toml(cfg: Config, header: list[str], rows: list[list[str]]) -> str:
         elif len(vals) == total and total > 3:
             why = f"自由記述または番号（値がすべて別、{total} 種類）"
         elif len(vals) <= _DRAFT_VOCAB_MAX:
-            why = f"表記ゆれなし（値 {len(vals)} 種類: {', '.join(list(vals)[:5])}{' …' if len(vals) > 5 else ''}）"
+            why = f"表記ゆれなし（値 {len(vals)} 種類）"
         else:
             why = f"表記ゆれが見つからない（値 {len(vals)} 種類）"
         index.append(_c(f"#   {col}: ルールなし — {why}"))
     counts = Counter(line.split(": ", 1)[1].split(" — ")[0] for line in index)
     head = ("# tenugui draft — 自動生成の下書き。そのまま使わず、内容を確認して check で検証すること\n"
+            "# 同義語表や例に、実際のデータの値が入っている。社外に出したり、AI に渡したりする前に確かめること\n"
             f"# 列ごとの結果（{len(index)} 列: ルール {counts['ルール']} / 要確認 {counts['要確認']} / "
             f"ルールなし {counts['ルールなし']}。空と抽出NG印だけの列・ignore_columns の列は除く）\n"
             + "".join(l + "\n" for l in index) + "schema_version = 1\n\n")
@@ -1055,7 +1067,7 @@ def convert_to_files(cfg: Config, config_path: str, input_path: str, header: lis
     drift = header_drift(config_path, header) if config_path else None
     prov = Provenance()
     out_header, out_rows, issues = convert_rows(cfg, header, rows, prov)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    make_out_dir(out.parent)
     st = _Staged()
     try:
         res = _write_outputs(st, cfg, config_path, input_path, header, rows, out, out_header, out_rows, issues,

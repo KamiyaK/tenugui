@@ -74,7 +74,7 @@ def test_convert_writes_csv_html_json_only(work, capsys):
     assert main(["convert", str(work / "in.csv"), "-c", str(work / "r.toml"), "--format", "json"]) == 0
     d = json.loads(capsys.readouterr().out)
     out = work / "tenugui_out"
-    assert sorted(p.name for p in out.iterdir()) == ["in_tenugui.csv", "in_tenugui.html", "in_tenugui.json"]
+    assert sorted(p.name for p in out.iterdir() if p.name != ".gitignore") == ["in_tenugui.csv", "in_tenugui.html", "in_tenugui.json"]
     assert sorted(d["files"]) == ["html", "json", "output"]
     rep = json.loads((out / "in_tenugui.json").read_text(encoding="utf-8"))
     assert rep["schema"] == "tenugui.report/1" and rep["version"] == __version__

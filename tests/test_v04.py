@@ -97,9 +97,9 @@ def test_default_output_goes_to_tenugui_out_next_to_input_and_is_created(work, c
     assert not out_dir.exists()
     code, out = run(capsys, "convert", work / "data" / "in.csv", "-c", work / "r.toml")
     assert code == 0 and out_dir.is_dir()
-    assert sorted(p.name for p in out_dir.iterdir()) == ["in_tenugui.csv", "in_tenugui.html", "in_tenugui.json"]
+    assert sorted(p.name for p in out_dir.iterdir() if p.name != ".gitignore") == ["in_tenugui.csv", "in_tenugui.html", "in_tenugui.json"]
     code, out = run(capsys, "convert", work / "data" / "in.csv", "-c", work / "r.toml", "--detail-files")
-    names = sorted(p.name for p in out_dir.iterdir())
+    names = sorted(p.name for p in out_dir.iterdir() if p.name != ".gitignore")
     assert names == ["in_tenugui.csv", "in_tenugui.html", "in_tenugui.json", "in_tenugui.log",
                      "in_tenugui_conv.csv", "in_tenugui_diff.csv"]
     log = (out_dir / "in_tenugui.log").read_text(encoding="utf-8")
