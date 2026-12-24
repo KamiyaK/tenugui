@@ -70,14 +70,12 @@ def test_to_tsv_keeps_rows_and_columns():
 def screen(work, monkeypatch):
     tk = pytest.importorskip("tkinter")
     from tkinter import filedialog, messagebox
-    for n in range(3):                         # Windows の CI では Tk の初期化がまれに失敗する
-        try:
-            tk.Tk().destroy()
-            break
-        except tk.TclError as e:
-            if n == 2 or "display" in str(e):
-                pytest.skip(f"画面が無い: {e}")
-            time.sleep(0.5)
+    try:
+        tk.Tk().destroy()
+    except tk.TclError as e:
+        if "display" not in str(e):            # 画面が無いとき以外は、飛ばさずに落とす
+            raise
+        pytest.skip(f"画面が無い: {e}")
     asked = {"yesno": [], "info": [], "warn": [], "answer": True}
     monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: asked["yesno"].append(a[1]) or asked["answer"])
     monkeypatch.setattr(messagebox, "showinfo", lambda *a, **k: asked["info"].append(a[1]))

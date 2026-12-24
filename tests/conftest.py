@@ -1,4 +1,48 @@
+import time
+
 import pytest
+
+# Tcl・Tk の起動用ファイル(init.tcl など)が一時的に読めなかったときのメッセージ
+_TCL_STARTUP_ERRORS = (
+    "Can't find a usable",
+    'invalid command name "tcl_findLibrary"',   # init.tcl が読めず、そこで定義される手続きが無い
+    "couldn't read file",       # auto.tcl などが直接読めなかった
+)
+
+
+def _is_tcl_startup_error(e: Exception) -> bool:
+    return any(s in str(e) for s in _TCL_STARTUP_ERRORS)
+
+
+def _retrying_tk() -> None:
+    """GitHub Actions の Windows（Python 3.13）で、Tk の窓を作るときにまれに
+    「Can't find a usable init.tcl ... couldn't read file ...: No error」や、3.11 では
+    「Can't find a usable tk.tcl ... ttk/winTheme.tcl: no such file」で失敗する（ファイルはある。
+    init.tcl が読めなかった場合は、そこで定義される tcl_findLibrary が無いとして
+    「invalid command name "tcl_findLibrary"」の形でも出る。
+    同じテストが別の実行では通る）。テストのときだけ、この失敗に限って作り直す。tenugui 本体は変えない（chozu のテストと同じ対処）。"""
+    try:
+        import tkinter
+    except ImportError:
+        return
+    base = tkinter.Tk
+
+    class Tk(base):
+        def __init__(self, *args, **kwargs):
+            for attempt in range(4):
+                try:
+                    super().__init__(*args, **kwargs)
+                    return
+                except tkinter.TclError as e:
+                    # init.tcl / tk.tcl / ttk のテーマ等、Tcl・Tk の起動用ファイルが一時的に読めない失敗だけ
+                    if not _is_tcl_startup_error(e) or attempt == 3:
+                        raise
+                    time.sleep(0.5 * (attempt + 1))
+
+    tkinter.Tk = Tk
+
+
+_retrying_tk()
 
 
 @pytest.fixture(autouse=True)
