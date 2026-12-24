@@ -230,7 +230,7 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - `tenugui lock IN -c R` → R.lock.json に列構成を記録。以後 check/convert が列の増減を C003 で報告
 
 ## 6. 推奨ループ（agent）
-0. `schema --format json` で書き方を確認する。最初のコマンドが「文字コードが合いません」（終了コード 2）で止まったら、CSV は UTF-8 ではない。Excel で保存した CSV なら `[settings] encoding_in = "cp932"` だけを書いた TOML を作り、以後 `-c` で渡す
+0. `schema --format json` で書き方を確認する。文字コードは自動で見分ける。「文字コードを決められません」（終了コード 2）で止まったら、出てきた2通りの見出しのうち正しいほうの `encoding_in` だけを書いた TOML を作り、以後 `-c` で渡す。見出しが不自然なら推測で決めず、人に見せて聞く
 1. `survey IN --format json` で、ばらつきのある列と形を把握する（1列を詳しく見るなら `-k 列`）。または `draft`。列や行が多くて出力が大きいときは、`-k 列 --top 10` で1列ずつ見る。CSV を丸ごと読み込まない
 2. TOML を書く。複合表記は形をそのまま `pattern` に書き `parts` で列に割り当てる。形が複数ある列は `[[field.case]]`。正規表現（`match` / `extract` / `sub`）は TOML の**リテラル文字列 `'...'`**で書く（`"\d"` は構文エラー）
 3. 代表的な値を `[[test]]` にする（`try ... --as-test` の出力を、値を確認してから貼る）
