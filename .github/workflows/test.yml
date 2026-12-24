@@ -25,14 +25,34 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.11", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install pytest
-      - run: python -m pytest -q
-      - run: python -m tenugui --version
+      # src/ を直接読むのではなく、利用者と同じようにパッケージとして入れる（入れ忘れたファイルに気づくため）
+      - name: Install
+        run: python -m pip install pytest .
+      # 本物の chozu の出力をそのまま変換するテスト（tests/chozu_pipeline）のため。
+      # PyPI の版ではなく main を使うので、chozu の出力の形が変わったら、公開される前にここで気づける
+      - name: Install chozu (main)
+        run: python -m pip install openpyxl "chozu @ git+https://github.com/KamiyaK/chozu@main"
+      - name: Versions
+        run: python -m pip list --format=freeze
+      # TENUGUI_STRICT_TESTS: 飛ばされたテストを失敗にし、src/ から読んでいたら止める（tests/conftest.py）。
+      # Ubuntu には画面が無いので、仮の画面（xvfb）の上で UI のテストを動かす
+      - name: Test (Ubuntu)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m pytest -q -rs -o pythonpath=
         env:
-          PYTHONPATH: src
+          TENUGUI_STRICT_TESTS: "1"
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: python -m pytest -q -rs -o pythonpath=
+        env:
+          TENUGUI_STRICT_TESTS: "1"
+      - name: Smoke (CLI)
+        run: |
+          tenugui --version
+          tenugui check -c examples/quickstart.toml examples/quickstart_input.csv
