@@ -1,0 +1,24 @@
+# README「まず触ってみる」の例。架空の部品表（quickstart_input.csv）をそろえる
+schema_version = 1
+
+# 表記ゆれ: 正式名 = [別名...]。大小・全角半角・空白・ハイフンの違いは、書かなくても同じとみなす
+[synonyms."材質"]
+"SUS304" = []
+"SUS316" = []
+
+[[field]]
+src = "材質"
+synonyms = "材質"
+on_unknown = "warn"          # 表に無い書き方は、そのまま残して警告する
+
+[[field]]
+src = ["外径", "長さ"]
+to = "mm"                    # mm に換算して、数値だけにする
+default_unit = "mm"          # 単位が無い値は mm とみなす
+
+[[field]]
+src = "定格電圧"             # 100±5V を 100 と 5 に分ける
+preset = "tolerance"
+drop_src = true              # 元の列は消す
+each = { to = "V" }
+parts = { nom = "電圧", tol = "電圧_許容差" }
