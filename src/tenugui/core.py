@@ -221,6 +221,7 @@ class FieldRule:
     extract: re.Pattern | None = None
     group: str | None = None         # parts 用: extract のどの名前付きグループを取るか
     unit_group: str | list[str] | None = None    # 単位を別グループから借りる（11.5～13.5A のAなど）。リストは先頭から順に空でないもの
+    unit_names: list[str] = field(default_factory=list)   # preset / pattern で、この数値の単位が入るグループの候補順
     number_only: bool = False        # 先頭の数値だけ取り、指定した単位(strip_units)は捨てる（換算しない）
     strip_units: frozenset = frozenset()   # number_only で捨ててよい単位。"*" は何でも
     to: str | None = None
@@ -515,6 +516,7 @@ def _matcher_parts(f: dict, src: str, drop: bool, w: str, units: UnitTable, syno
                 fr.unit_group = ug
             else:
                 fr.unit_group = ug or ((unit_order[gname] or None) if (fr.to or fr.number_only) else None)
+            fr.unit_names = list(unit_order[gname]) if unit_order is not None else []
             fr.drop_src = drop
             res.append(fr)
     return rx, label, res
@@ -1125,6 +1127,15 @@ def _apply_field(cfg: Config, fr: FieldRule, raw: str, nums: dict, rowctx: tuple
         text = g.strip()
         if fr.label.startswith("preset:"):
             text = text.replace(",", "")           # 桁区切り（1,200）。preset の数値は区切りを含めて一致させている
+            pct = _percent_tolerance(fr, m)
+            if pct == "W":
+                issue("C132", "W", "許容差が % です。元の値に対する割合なら、数値だけでは元の単位の許容差と見分けがつきません。"
+                                   "値そのものが % の列なら、部品に to = \"%\" を付けると、この警告は出なくなります")
+            elif pct == "E":
+                nums[fr.out] = (None, None)
+                issue("C103", "E", "許容差が % で書かれています。数値だけを取り出すと、元の単位の許容差と見分けがつかなくなります。"
+                                   "[[field.case]] で割合として別の列に取り、要るなら [[derive]] で計算してください")
+                return fail
             if not (fr.to or fr.number_only):
                 mixed = _mixed_units(cfg, fr, m)
                 if mixed:
@@ -1178,6 +1189,20 @@ def _apply_field(cfg: Config, fr: FieldRule, raw: str, nums: dict, rowctx: tuple
         s += fr.unit_label if fr.unit_label is not None else fr.to
     tr("format", s)
     return s
+
+
+def _percent_tolerance(fr: FieldRule, m: re.Match) -> str:
+    """preset tolerance の許容差の部品で、許容差だけが % のとき。
+
+    "E" = 別の単位の値に対する割合（200±10%V、200V±10%）。"W" = 値が何の単位か書いていない（200±10%）。
+    "" = 問題なし。50%±5% は値そのものが %。to を書いた部品は、換算のところで確かめるので見ない。"""
+    if fr.to or not fr.label.startswith("preset:tolerance") or fr.group not in ("tol", "hi", "lo") \
+            or "%" in fr.strip_units:              # % を捨ててよいと、はっきり書いてある
+        return ""
+    first, last = m.group("u1") or "", m.group("u2") or ""
+    if "%" not in last or first == last:
+        return ""
+    return "W" if last == "%" and not first else "E"
 
 
 def _mixed_units(cfg: Config, fr: FieldRule, m: re.Match) -> tuple[str, str] | None:
@@ -1323,6 +1348,9 @@ def convert_rows(cfg: Config, header: list[str], rows: Iterable[list[str]],
     out_rows: list[list[str]] = []
     watch = _rare_shape_columns(cfg) if cfg.rare_shape > 0 else []
     seen_raw: dict[str, list[tuple[int, str, str]]] = {c: [] for c in watch if c in idx}
+    no_to = [fr for fr in cfg.fields if fr.src in idx and _drops_unit(fr)]
+    seen_unit: dict[str, list[tuple[int, str, str, str, str]]] = {fr.out: [] for fr in no_to}
+    unit_memo: dict[tuple[int, str], str | None] = {}
     cor = cfg.corrections
     cor_cols = [c for c in cor.columns if c in idx] if cor else []
     merged = is_merged(uh)
@@ -1367,11 +1395,60 @@ def convert_rows(cfg: Config, header: list[str], rows: Iterable[list[str]],
                 continue
             vals[fr.out] = _apply_field(cfg, fr, vals[fr.src] if fr.out == fr.src
                                         else row[idx[fr.src]], nums, ctx, issues, None, prov)
+        for w, fr in enumerate(no_to):
+            if fr.src not in held and vals[fr.out] != "":
+                raw = row[idx[fr.src]]
+                if (w, raw) not in unit_memo:
+                    unit_memo[(w, raw)] = _dropped_unit(cfg, fr, raw)
+                u = unit_memo[(w, raw)]
+                if u:
+                    seen_unit[fr.out].append((*ctx, fr.src, raw, u))
         for dr in cfg.derives:
             vals[dr.out] = _apply_derive(cfg, dr, vals, nums, ctx, issues)
         out_rows.append([vals.get(c, "") for c in plan])
     issues = dedupe_issues(issues)
-    return plan, out_rows, issues + _rare_shape_issues(cfg, seen_raw, issues)
+    issues += _rare_shape_issues(cfg, seen_raw, issues)
+    return plan, out_rows, issues + _unit_mix_issues(cfg, seen_unit, issues)
+
+
+def _drops_unit(fr: FieldRule) -> bool:
+    """単位を見ずに数値だけを取り出す部品（to も number_only も無い preset / pattern）を含むか。"""
+    parts = fr.alts.values() if fr.case_rx else [fr]
+    return any(p.unit_names and not p.to and not p.number_only for p in parts)
+
+
+def _dropped_unit(cfg: Config, fr: FieldRule, raw: str) -> str | None:
+    """raw から数値を取り出したときに捨てた単位。書いていなければ None。"""
+    if _is_reserved(cfg, raw) or is_null(cfg, raw):
+        return None
+    if fr.case_rx:
+        k = select_case(fr, raw)
+        alt = fr.alts.get(k) if k is not None and k >= 0 else None
+        return _dropped_unit(cfg, alt, raw) if alt is not None else None
+    if not fr.unit_names or fr.to or fr.number_only or fr.extract is None:
+        return None
+    m = fr.extract.search(match_text(normalize_text(raw)))
+    if not m or m.group(fr.group) is None:
+        return None
+    u = next((m.group(g).strip() for g in fr.unit_names if m.group(g)), "")
+    return cfg.units.canon_unit(u) if u else None
+
+
+def _unit_mix_issues(cfg: Config, seen: dict, issues: list[Issue]) -> list[Issue]:
+    """換算せずに数値だけを取り出した列に、違う単位の値が混ざっていれば警告する（1kV の 1 と 100V の 100 など）。"""
+    bad = {(i.row, i.out or i.column) for i in issues if i.severity == "E"}
+    out: list[Issue] = []
+    for col, cells in seen.items():
+        cnt = Counter(c[4] for c in cells)
+        if len(cnt) < 2:
+            continue
+        main = min(cnt, key=lambda u: (-cnt[u], u))
+        for n, k, src, raw, u in cells:
+            if u != main and (n, col) not in bad:
+                out.append(Issue(n, k, src, "C132", "W",
+                                 f"単位が {u} の値です。この列でいちばん多い単位は {main} で、数値だけを取り出しているため"
+                                 "大きさが合いません。部品に to を付けて換算するか、出力列を分けてください", raw, out=col))
+    return out
 
 
 def _rare_shape_columns(cfg: Config) -> list[str]:
