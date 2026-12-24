@@ -41,9 +41,8 @@ def test_before_and_after_tables_are_real(tmp_path):
 
 def test_shown_console_output_is_real(tmp_path, capsys):
     main(["convert", str(EX / "quickstart_input.csv"), "-c", str(EX / "quickstart.toml"), "--out-dir", str(tmp_path)])
-    lines = capsys.readouterr().out.splitlines()
-    for line in lines[1:-1]:                                         # 先頭と末尾は出力先の場所
-        assert line in README
+    out = capsys.readouterr().out.replace(str(tmp_path) + "\\", "examples/tenugui_out/")      # Windows の区切り
+    assert "```\n" + out.replace(str(tmp_path), "examples/tenugui_out") + "```" in README     # 1行も省かない
 
 
 def test_rules_in_readme_are_the_example_file():

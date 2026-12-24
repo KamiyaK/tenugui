@@ -23,6 +23,7 @@
 - README を、初めての人向けに書き直した（変換の前と後の例、5分で試す手順、FAQ など。chozu の README と同じ構成）。
   版ごとの追加として書いていた細かい説明は、話題ごとに `docs/USER_GUIDE.md` へまとめ直した。
   載せている例が書いてあるとおりに動くことを、テストで確かめるようにした
+- AGENT_REFERENCE: `try` の trace の stage に抜けていたもの（`correct` `hold` `warn` `too_long`）を足し、章を番号順に並べ直した
 - 例を追加: `examples/quickstart.toml`（README の「まず触ってみる」で使う）
 - AGENT_REFERENCE に抜けていたオプションを足した（`survey --top`、`compare --encoding`、`try --format` など）。
   コマンドのオプション・報告コード・設定のキーが実装とずれていないかを、テストで確かめるようにした

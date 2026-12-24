@@ -96,3 +96,16 @@ def test_agent_guide_command(capsys):
     assert Path(run("--path")[1].strip()).read_text(encoding="utf-8") == DOC
     assert cli.main(["agent-guide", "--section", "99"]) == 2
     assert "あるのは: 0, 1, 2" in capsys.readouterr().err
+
+
+def test_trace_stages_are_documented():
+    """try の trace に出る stage。実装のソースに書かれた名前と、5章の一覧が同じこと。"""
+    src = "".join((ROOT / "src" / "tenugui" / f).read_text(encoding="utf-8") for f in ("core.py", "analysis.py"))
+    impl = set(re.findall(r'\btr\("(\w+)"', src)) | set(re.findall(r'"stage": "(\w+)"', src)) | {"correct", "hold"}
+    line = re.search(r"stage: ([\w /]+)", guide.section("5", DOC)).group(1)
+    assert {x.strip() for x in line.split("/")} == impl
+
+
+def test_sections_are_in_order():
+    nums = [n for n, _ in guide.toc(DOC)]
+    assert nums == sorted(nums, key=lambda n: (int(re.match(r"\d+", n).group()), n))
