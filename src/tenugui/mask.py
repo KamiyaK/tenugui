@@ -118,7 +118,7 @@ def example_of(masked: str, decimal: bool) -> str:
     return re.sub("#", number, s)
 
 
-def _label(i: int) -> str:
+def column_label(i: int) -> str:
     return f"列{i + 1}"
 
 
@@ -129,7 +129,7 @@ def masked_survey(cfg: Config, header: list[str], rows: list[list[str]], *, only
 
     show = 値も見せてよいと人が決めた列。only = 調べる列（列N でも本当の名前でもよい）。"""
     uh, _ = uniquify(header)
-    labels = {_label(i): c for i, c in enumerate(uh)}
+    labels = {column_label(i): c for i, c in enumerate(uh)}
 
     def resolve(names: list[str] | None, opt: str) -> set[str]:
         got = set()
@@ -144,7 +144,7 @@ def masked_survey(cfg: Config, header: list[str], rows: list[list[str]], *, only
     res = []
     for i, col in enumerate(uh):
         open_name = (show_names or col in shown) and not re.fullmatch(r"列\d+", col)
-        name = col if open_name else _label(i)
+        name = col if open_name else column_label(i)
         if not open_name:
             names[name] = col
         if is_ignored_column(cfg, col) or (wanted and col not in wanted):

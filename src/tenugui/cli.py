@@ -22,7 +22,9 @@ from .core import (ConfigError, check_header, config_from_dict, convert_rows, di
                    read_csv, read_input, uniquify, write_csv, write_report)
 from .corrections import KIND_LABEL, Provenance, corrections_path, key_notes
 from .export import export_tables
-from .mask import MASKED_HEADER, masked_survey, masked_table, read_names, unmask_toml, write_names
+from .mask import MASKED_HEADER, column_label, masked_survey, masked_table, read_names, unmask_toml, write_names
+from .report import without_folders
+from .share import issues_html, masked_html, masked_result, write_page
 from .outdir import OUT_DIR_NAME, default_out_dir, make_out_dir
 
 SCHEMA = "tenugui.{}/1"
@@ -253,7 +255,7 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
         if out != first:
             renamed = f"注意: 同じ名前の出力（{first.name}）が先にあるため、{out.name} に書きました"
     r = convert_to_files(cfg, args.config, input_path, header, rows, out, no_diff=args.no_diff,
-                         verify=args.verify, command="tenugui " + " ".join(sys.argv[1:]),
+                         verify=args.verify, command="tenugui " + without_folders(sys.argv[1:]),
                          detail_files=args.detail_files, report_unused=not batch,
                          plain_html=args.plain_html, input_encoding=enc.as_dict())
     out_rows, changes, ver, idem = r["out_rows"], r["changes"], r["verification"], r["not_idempotent"]
@@ -275,6 +277,16 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
          "verification": {"ok": ver["ok"], "summary": ver["summary"], "violations": ver["violations"][:50]},
          "not_idempotent": idem, "lint": lint(cfg, uh), "provenance": pv,
          "header": {"sha": r["header_sha"], "duplicates": dups, "drift": drift}}
+    if args.mask or args.share_masked:
+        masked = masked_result(cfg, header, r)
+        names = {column_label(n): c for n, c in enumerate(uh)}
+        write_names(input_path, names)
+    if args.mask:
+        j["_masked"] = masked
+    if args.share_masked:
+        write_page(args.share_masked, masked_html(masked))
+    if args.share_issues:
+        write_page(args.share_issues, issues_html(r))
     if batch:
         j["_unused"] = [u["where"] for u in r["unused"]]
     if getattr(args, "skipped_outputs", None) and not batch:
@@ -306,9 +318,67 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
     return (1 if bad else 0), j, L
 
 
+def _convert_masked(args) -> int:
+    """変換はふだんどおり行い、画面と JSON には値も名前も出さない。エラーの文にも出さない。"""
+    try:
+        cfg, inputs = _load(args), _inputs(args)
+        if args.output and len(inputs) > 1:
+            raise ConfigError([""])
+        _guard_share(args, inputs)
+    except (ConfigError, OSError, UnicodeError):
+        raise ConfigError([_MASKED_FAIL]) from None
+    results, worst, taken = [], 0, set()
+    for n, inp in enumerate(inputs, 1):
+        try:
+            code, j, _ = _convert_one(args, cfg, inp, batch=len(inputs) > 1, taken=taken if len(inputs) > 1 else None)
+        except (ConfigError, OSError, UnicodeError):
+            code, j = 2, {}
+        m = j.get("_masked")
+        results.append({"input": f"入力{n}", "ok": code == 0, **(m or {"problem": _MASKED_FAIL})})
+        worst = max(worst, code)
+    if args.format == "json":
+        _json({"schema": SCHEMA.format("convert_masked"), "ok": worst == 0, "results": results})
+        return worst
+    for x in results:
+        if len(results) > 1:
+            print(f"== {x['input']}")
+        if "problem" in x:
+            print("NG " + x["problem"], file=sys.stderr)
+            continue
+        v = x["verification"]
+        print(f"{x['rows']} 行を変換 / エラー {x['counts']['error']} 件 / 警告 {x['counts']['warning']} 件"
+              + (f" / 訂正 {x['corrected']} / 保留 {x['held']}" if x["corrected"] or x["held"] else "")
+              + f" / 変換前後チェック {'OK' if v['ok'] else 'NG'}")
+        for g in x["issue_groups"]:
+            print(f"  {g['count']:5d} 件  {g['code']} {g['column']}" + (f"  形 {g['shape']}  架空の例 {g['example']}" if g["shape"] else "")
+                  + (f"  … {g['meaning']}" if g["meaning"] else ""))
+    print("値と名前は伏せてあります。変換結果と列名の対応表は出力フォルダにあります（実データなので渡さないでください）", file=sys.stderr)
+    return worst
+
+
+_MASKED_FAIL = ("変換できませんでした。理由の説明に列名や値が入ることがあるので、ここには出しません。"
+                "手元で、--mask を付けずに同じコマンドを実行して確かめてください")
+
+
+def _guard_share(args, inputs: list[str]) -> None:
+    """渡す用のレポートの保存先が、入力や設定、ほかの出力と重ならないこと。"""
+    want = [p for p in (args.share_issues, args.share_masked) if p]
+    if want and len(inputs) > 1:
+        raise ConfigError(["--share-issues と --share-masked は、入力が1つのときだけ使えます"])
+    if len(want) == 2 and _same_file(*want):
+        raise ConfigError(["--share-issues と --share-masked に同じファイルは指定できません"])
+    for p in want:
+        guard_output(p, [("入力ファイル", inputs[0]), *protected_files(args)])
+        for f in output_files(resolve_output(inputs[0], args.output, args.out_dir, False, protected_files(args))):
+            guard_output(p, [("変換の出力", str(f))])
+
+
 def cmd_convert(args) -> int:
+    if args.mask:
+        return _convert_masked(args)
     cfg = _load(args)
     inputs = _inputs(args)
+    _guard_share(args, inputs)
     if len(inputs) == 1:
         code, j, lines = _convert_one(args, cfg, inputs[0])
         if args.format == "json":
@@ -759,6 +829,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="従来の *_conv.csv（問題一覧）・*_diff.csv（変更セル）・*.log も書く（同じ内容は JSON レポートにある）")
     c.add_argument("--plain-html", action="store_true",
                    help="HTML レポートの表のデータを圧縮しない（既定は圧縮して小さくする。開くには新しい Edge / Chrome などが要る）")
+    c.add_argument("--mask", action="store_true",
+                   help="画面と JSON に、実際の値・列名・ファイル名を出さない（変換結果はふだんどおり書く）")
+    c.add_argument("--share-issues", metavar="FILE", help="渡す用: 問題のあるセルだけの HTML も書く（載る値は本物）")
+    c.add_argument("--share-masked", metavar="FILE", help="渡す用: 値も列名も伏せた HTML も書く")
     c.add_argument("--no-diff", action="store_true", help="--detail-files のとき *_diff.csv を出さない")
     c.add_argument("--diff", action="store_true", help=argparse.SUPPRESS)   # 互換（既定で出力する）
     c.add_argument("--verify", action="store_true", help="変換結果を再度通して値が変わる列を検出（冪等性）")

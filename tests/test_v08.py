@@ -1,5 +1,6 @@
 """0.8.0: 出力の整理（CSV + HTML + JSON）/ HTMLレポート / 少数派の形の警告 C131 / --version"""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -81,7 +82,7 @@ def test_convert_writes_csv_html_json_only(work, capsys):
     assert rep["counts"] == {"error": 1, "warning": 0} and rep["issues"][0]["raw"] == "<b>約</b>330"
     assert rep["issue_groups"][0]["code"] == "C111" and rep["verification"]["ok"]
     assert rep["verification"]["dropped_columns"] == [{"column": "len", "failed_rows": 1}]
-    assert rep["files"] == d["files"] and len(rep["config_sha"]) == 12
+    assert rep["files"] == {k: Path(v).name for k, v in d["files"].items()} and len(rep["config_sha"]) == 12
 
 
 def test_html_report_marks_cells_and_escapes(work, capsys):

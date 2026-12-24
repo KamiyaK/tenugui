@@ -13,8 +13,9 @@ from .analysis import (SHAPE_HEADER, convert_to_files, draft_toml, header_drift,
                        suggest, try_row, verify_files)
 from .cli import resolve_output
 from .export import export_tables
-from .mask import masked_survey, masked_table, read_names, unmask_toml, write_names
+from .mask import column_label, masked_survey, masked_table, read_names, unmask_toml, write_names
 from .outdir import default_out_dir, make_out_dir
+from .share import issues_html, masked_html, masked_result, write_page
 from .synonym_board import DONE, Board
 from .core import ConfigError, check_header, config_from_dict, is_ignored_column, load_config, read_input, uniquify
 
@@ -51,6 +52,8 @@ class Model:
         self.out_path = self.out_dir = self.html_path = ""
         self.groups: list[dict] = []        # 問題の内訳 + 修正案
         self.coverage: list[dict] = []      # 書式の内訳（case 形式の列）
+        self.last_csv = ""
+        self.last: tuple | None = None      # 直前の変換（渡す用のレポートを作るため）
         self.written: dict[str, tuple[str, int]] = {}   # この画面で書いたファイル -> (入力CSV, 更新時刻)
 
     def load(self, csv_path: str, toml_path: str) -> None:
@@ -114,6 +117,7 @@ class Model:
                              command="tenugui ui", plain_html=plain_html,
                              input_encoding=self.input_encoding.as_dict())
         self._note_written(csv_path, r["files"])
+        self.last, self.last_csv = (self.cfg, self.header, r), csv_path
         self.out_header, self.out_rows = r["out_header"], r["out_rows"]
         self.issues, self.changes, self.verification = r["idicts"], r["changes"], r["verification"]
         self.out_path, self.out_dir, self.html_path = str(out), str(out.parent), r["files"]["html"]
@@ -143,6 +147,15 @@ class Model:
         for b in r["not_idempotent"]:
             lines.append(f"注意 L102 再実行で値が変わる列 {b['column']}: {b['first']!r} → {b['second']!r}")
         return lines
+
+    def share(self, path: str, masked: bool) -> None:
+        """直前の変換から、渡す用のレポートを書く。"""
+        if self.last is None:
+            raise ConfigError(["先に「変換」してください"])
+        cfg, header, r = self.last
+        if masked:
+            write_names(self.last_csv, {column_label(n): c for n, c in enumerate(uniquify(header)[0])})
+        write_page(path, masked_html(masked_result(cfg, header, r)) if masked else issues_html(r))
 
     def verify_disk(self, csv_path: str, toml_path: str, out_path: str) -> dict:
         """ディスク上の出力CSVを読み直し、入力と設定から作り直した結果と突き合わせる。"""
@@ -524,8 +537,30 @@ def main() -> int:
     f_grp, t_grp = make_tree(tab_grp, ("件数", "コード", "列", "形", "例", "案", "確度"),
                              (50, 55, 220, 200, 260, 110, 60))
     f_grp.pack(fill="both", expand=True)
-    ttk.Label(tab_grp, text="行を選ぶと、内容と設定の修正案が下に出ます（案は推測です。入れたら「検証」してください）"
-              ).pack(anchor="w", padx=4)
+    gbar = ttk.Frame(tab_grp)
+    gbar.pack(fill="x", padx=4)
+
+    def do_share(masked: bool):
+        if m.last is None:
+            messagebox.showwarning("Tenugui", "先に「変換」してください")
+            return
+        p = filedialog.asksaveasfilename(
+            title="保存先", defaultextension=".html", filetypes=[("HTML", "*.html")],
+            initialdir=str(make_out_dir(default_out_dir(v_in.get()))),
+            initialfile="伏せたレポート.html" if masked else "問題のあるところ.html")
+        if not p:
+            return
+        if any(os.path.abspath(p) == os.path.abspath(f) for f in m.last[2]["files"].values()):
+            messagebox.showwarning("Tenugui", "変換の出力と同じ名前です。別の名前にしてください")
+            return
+        m.share(p, masked)
+        messagebox.showinfo("Tenugui", f"書き出しました:\n{p}\n\n" + (
+            "値・列名・行の名前は伏せてあります。渡す前に、一度開いて確かめてください。" if masked else
+            "問題のあるところだけです。載っている値と行の名前は本物なので、渡す相手に気をつけてください。"))
+
+    ttk.Button(gbar, text="渡す用: 伏せて書き出す", command=lambda: do_share(True)).pack(side="right", padx=2)
+    ttk.Button(gbar, text="渡す用: 問題だけ書き出す", command=lambda: do_share(False)).pack(side="right", padx=2)
+    ttk.Label(gbar, text="行を選ぶと、内容と設定の修正案が下に出ます（案は推測です。入れたら「検証」してください）").pack(side="left")
     grp_txt = scrolledtext.ScrolledText(tab_grp, height=11)
     grp_txt.pack(fill="x", padx=4, pady=2)
     nb.add(tab_grp, text="内訳と修正案")

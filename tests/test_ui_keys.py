@@ -276,8 +276,27 @@ def test_masked_shapes_in_screen(screen, work, monkeypatch):
 
 def test_new_tabs_fit_in_the_window(screen):
     def script(root, asked):
-        for name in ("形", "同義語"):
+        for name in ("形", "同義語", "内訳と修正案"):
             for w in [*find(tab(root, name), "TButton"), *find(tab(root, name), "TCheckbutton")]:
                 assert w.winfo_ismapped() and w.winfo_width() >= w.winfo_reqwidth(), w.cget("text")
                 assert w.winfo_rootx() + w.winfo_width() <= root.winfo_rootx() + root.winfo_width(), w.cget("text")
     screen(script)
+
+
+def test_share_buttons(screen, work, monkeypatch):
+    from tkinter import filedialog
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **k: str(work / k["initialfile"]))
+
+    def script(root, asked):
+        press(root, "<Control-o>")
+        next(find(root, "TCombobox")).set(str(work / "r.toml"))
+        t = tab(root, "内訳と修正案")
+        next(find(t, "TButton", "渡す用: 伏せて")).invoke()
+        assert asked["warn"] and not (work / "伏せたレポート.html").exists()          # 変換の前は作らない
+        press(root, "<F5>")
+        next(find(t, "TButton", "渡す用: 伏せて")).invoke()
+        next(find(t, "TButton", "渡す用: 問題だけ")).invoke()
+    screen(script)
+    assert "abc" in (work / "問題のあるところ.html").read_text(encoding="utf-8")
+    masked = (work / "伏せたレポート.html").read_text(encoding="utf-8")
+    assert "〈英小3〉" in masked and "len" not in masked.split("</style>")[1]

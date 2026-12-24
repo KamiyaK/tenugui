@@ -1092,7 +1092,7 @@ def _write_outputs(st: _Staged, cfg: Config, config_path: str, input_path: str, 
                    plain_html: bool = False, input_encoding: dict | None = None) -> dict:
     from . import __version__
     from .core import outputs_from, write_csv, write_report
-    from .report import build_report, render_html, write_json
+    from .report import build_report, file_name, render_html, write_json
     write_csv(st.path(out), out_header, out_rows, cfg.encoding_out)
     htmlp, jsonp = out.with_suffix(".html"), out.with_suffix(".json")
     files = {"output": str(out), "html": str(htmlp), "json": str(jsonp)}
@@ -1111,6 +1111,10 @@ def _write_outputs(st: _Staged, cfg: Config, config_path: str, input_path: str, 
     if config_path and Path(config_path).exists():
         sha = hashlib.sha256(Path(config_path).read_bytes()).hexdigest()[:12]
     groups, cover = group_issues(issues, cfg=cfg), case_coverage(cfg, header, rows)
+    # レポートとログには、フォルダの場所を書かない（渡したときに、PC のユーザー名や案件名が伝わるため）
+    names = lambda: {k: file_name(v) for k, v in files.items()}
+    in_name, cfg_name = file_name(input_path), file_name(config_path) or "(設定なし)"
+    pv["corrections_file"] = file_name(pv["corrections_file"])
     if detail_files:
         rep = out.with_name(out.stem + "_conv.csv")
         write_report(st.path(rep), issues, cfg.encoding_out)
@@ -1120,14 +1124,14 @@ def _write_outputs(st: _Staged, cfg: Config, config_path: str, input_path: str, 
             _write_diff(st.path(dp), changes, cfg.encoding_out)
             files["diff"] = str(dp)
         files["log"] = str(out.with_suffix(".log"))
-        write_log(st.path(Path(files["log"])), {"command": command, "input": input_path, "config": config_path or "(設定なし)",
+        write_log(st.path(Path(files["log"])), {"command": command, "input": in_name, "config": cfg_name,
                                  "config_sha": sha, "header_sha": header_sha(uh), "rows": len(out_rows),
-                                 "errors": e, "warnings": len(issues) - e, "files": files, "verification": ver,
+                                 "errors": e, "warnings": len(issues) - e, "files": names(), "verification": ver,
                                  "not_idempotent": idem, "lint": lint(cfg, uh), "drift": drift, "issues": idicts,
                                  "groups": groups, "coverage": cover, "provenance": pv})
-    report = build_report(version=__version__, command=command, input_path=input_path,
-                          config_path=config_path or "(設定なし)", config_sha=sha, header_sha=header_sha(uh),
-                          rows=len(out_rows), errors=e, warnings=len(issues) - e, files=files, groups=groups,
+    report = build_report(version=__version__, command=command, input_path=in_name,
+                          config_path=cfg_name, config_sha=sha, header_sha=header_sha(uh),
+                          rows=len(out_rows), errors=e, warnings=len(issues) - e, files=names(), groups=groups,
                           coverage=cover, issues=idicts, changes=changes, verification=ver,
                           not_idempotent=idem, lint=lint(cfg, uh), drift=drift, provenance=pv)
     report["input_encoding"] = input_encoding      # どの文字コードで読んだか（後から追えるように）
