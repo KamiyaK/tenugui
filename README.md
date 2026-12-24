@@ -224,6 +224,10 @@ tenugui convert out/output_SPEC_merged.csv -c rules.toml
 - **計算した列** — 単位をそろえてから計算します(外径から断面積を出す、など)
 - **ルールの下書き** — 今のデータを調べて、ルールの下書きを作ります
   `tenugui draft in.csv`
+- **値を伏せた集計** — 実際の値と列名を出さずに、書き方の種類と件数だけをまとめます
+  `tenugui survey in.csv --mask`
+- **人に渡す用のレポート** — 問題のあるところだけ、または値も列名も伏せたものを作れます
+  `tenugui convert in.csv -c rules.toml --share-masked 伏せ.html`
 - **修正案** — 読めなかった値を種類ごとにまとめ、ルールの直し方の案を出します
   `tenugui suggest in.csv -c rules.toml`
 - **変更の影響の確認** — ルールを直す前と後で、どの値が変わるかを比べます
@@ -242,7 +246,13 @@ tenugui convert out/output_SPEC_merged.csv -c rules.toml
 2. **「要確認」を見直す** — 似ている表記をまとめたところや、仮に付けた列名は推測です
 3. **検証して、変換する** — `tenugui check` → `tenugui convert`。残った問題は `tenugui suggest` で直し方の案を見ます
 
-AI に頼むときは、CSV のサンプルと一緒に「先に `tenugui agent-guide` を読んで、`check` と `convert` で
+**意味の判断は、画面の「同義語」タブでできます。** 値が多い順に並ぶので、同じ意味のものを選んで正式名を付けると、
+同義語表になります。ここまで、AI は要りません。
+
+AI に頼む場合は、**実データを見せてよいか、先に会社の決まりを確かめてください。** 値を見せられないときは
+`tenugui survey in.csv --mask` で、値と列名を伏せた集計を作れます
+([機密の守り方](https://github.com/KamiyaK/tenugui/blob/main/docs/USER_GUIDE.md#12-機密の守り方))。
+サンプルか集計と一緒に「先に `tenugui agent-guide` を読んで、`check` と `convert` で
 確かめてからルールを出して」と伝えてください。データだけでは決められないこと(「ステンレス」は SUS304 と同じか、など)は、
 選択肢つきの質問にして返すよう、その説明書に書いてあります。変換そのものは決定的なままで、AI が手伝うのはルール作りだけです。
 
@@ -285,7 +295,8 @@ tenugui の動作には使っていません。変換は完全にルールベー
 推定(AIではない)で、人が確かめてからルールに入れる前提です。なお、tenugui の開発にはAIを使っています。
 
 **Q. データはどこかに送信される?**
-いいえ。すべて手元のPCで処理し、外部への送信はありません。
+いいえ。すべて手元のPCで処理し、外部への送信はありません。ただし、出力フォルダ(`tenugui_out`)の中身やルールの同義語表には、
+実際の値が入っています。渡す前に[機密の守り方](https://github.com/KamiyaK/tenugui/blob/main/docs/USER_GUIDE.md#12-機密の守り方)を見てください。
 
 **Q. 元の CSV は書き換わる?**
 書き換わりません。結果は別のファイルに出します。入力やルールと同じ名前に出そうとしたときは、書かずに止まります。

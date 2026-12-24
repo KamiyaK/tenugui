@@ -7,6 +7,7 @@
 
 | 作業 | 読む章（この順） |
 |---|---|
+| 実データの扱い（最初に必ず） | 0a |
 | ルールを新しく作る | 6（手順）→ 6a（人へ返すもの）→ 2a → 2b → 必要なら 2 |
 | 書き方が混ざる列を直す | 2b → 6c → 7 |
 | 元データの誤記・判断が要る値を扱う | 2d → 6a |
@@ -22,6 +23,20 @@
 - I6 派生値は、入力が空→空 / NG印→空+W(C302) / 上流で変換失敗→空（二重報告しない）
 - I7 重複列名は `名前#2` `名前#3` に一意化して出力する
 - I8 元データの問題を黙って直さない: 誤記の訂正は訂正ファイルの `[[correct]]`（理由必須）、判断が要る値は `[[hold]]`（変換しない）。どちらも原値・理由つきでレポートに残る。推測で値を決めない
+
+## 0a. 実データの扱い（作業の前に）
+**見てよい範囲を、最初に人へ聞く。** 返事が来るまで、CSV を開かず、値の出るコマンドも動かさない。聞くのは次の1問でよい。
+```
+実データをどこまで見てよいですか
+A) 見てよい（会社の決まりで問題ない）
+B) 伏せた集計だけ（値と列名は見せない）
+C) AI は使わない → 画面の「下書きを作る」「同義語」タブで、人だけで作れる
+```
+- **実データとして扱うもの**: 入力CSV、出力フォルダ `tenugui_out/` の全部（変換結果・HTML / JSON レポート・`_fix.csv`・`draft.toml`・`_columns.csv`）、訂正ファイル、同義語表、`[[test]]` の値、`key`（ファイル名・シート名）、列名
+- **値が出るコマンド**: `survey`（`--mask` なし。「形」にも文字はそのまま残る）`draft` `check` `convert` `verify` `suggest` `impact` `compare` `glossary` `try` `test`。画面出力と JSON に、実際の値や列名が入る
+- **B のとき**: 人に `survey IN --mask` を動かしてもらい、その出力だけを受け取る（自分で動かしてよいと言われたら、`--mask` 付きだけを動かす）。`src` は `列3` のように伏せた名前のまま書き、`[[test]]` は架空の値で書く。人が `unmask` で列名を戻し、手元で `check` と `convert IN -c R --mask` を動かす。`--mask` の出力は、残ったエラーのコード・件数・伏せた形だけなので、それを受け取って直す。同義語の意味の判断は人が画面で行う
+- **A のとき**も、判断カードや完了報告に載せる値は、判断に要る最小限にする。公開の場所（Issue・リポジトリ・検索）には、値も列名も出さない
+- 伏せた集計は**漏れにくくするもので、匿名化の保証ではない**。件数・文字数・珍しい形から推測できることがある。会社が AI の利用を禁じているなら、伏せた集計も渡さない
 
 ## 1. 1つの [[field]] の処理順
 （訂正ファイルがあれば最初に: `[[correct]]` に当たる値は置き換えてから下へ / `[[hold]]` に当たる値は下を一切かけない）
@@ -212,8 +227,13 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - `tenugui try -c R --field 列 値 [--set 列=値 ...] [--format json] [--fail-on ...(既定none)]` → CSVなしで1行試す。`{schema:"tenugui.try/1", ok, outputs{}, issues[], trace{出力列:[{stage,value}]}, skipped_fields[], skipped_derives[]}`。stage: correct / hold / null / reserved / too_long / case / warn / normalize / sub / synonyms / extract / number_only / quantity / format
 - `tenugui survey IN -k 列 [-k 列...] [-c R] [--top N(値の一覧の上限。既定30)] --format json` → `{columns:[{column,distinct,top_values[{value,count}],units{},unparsable,candidates[{canonical,variants[],kind:exact|similar,count}],composite_examples[]}]}`
 - `tenugui verify IN OUT_CSV -c R [--format json] [--fail-on ...(既定error)]`
-- `tenugui draft IN [-c R] [-o draft.toml(既定 tenugui_out/draft.toml)] [--stdout]` → 実態から作る下書き。列ごとに 数量（値の5割以上が数値＋既知の単位。最頻の単位に `to`）→ 複合表記（2つ以上の数値・±×～~ を含む値が2割以上。preset tolerance/tolerance_range/range か、形ごとの `[[field.case]]`）→ 表記ゆれ（`[synonyms.<列名>]`。exact と similar の両方。英数字だけ違う値 SUS304/SUS304L は束ねない。値が50種類以下なら全値を表に載せ `on_unknown="warn"`、多ければ `"keep"`）の順に1つ作る。作った下書きは今のデータで変換してみて `# 試行:` にエラー・警告の件数を書く。冒頭の `#   列: ルール|要確認|ルールなし — 理由` が全列の一覧（空と抽出NG印だけの列を除く）。`要確認` は similar を束ねた・数値の出力列名を位置で付けた（`<列>_n1`、数値の個数が違う形は `<列>_<k>値_n1`。単位で区別できれば `<列>_<単位>`）・そろえられない単位がある・試行で問題が出た のどれか。chozu の結合出力（先頭が 元ファイル, シート名）は2列ともキーとして扱う。`[settings] ignore_columns` に当たる列（既定は chozu の補助列 `missing_info\d*`、重複で `#2` が付いたものも）は対象外。**下書きは必ず `check` と `try` で検証してから使う**
+- `tenugui draft IN [-c R] [-o draft.toml(既定 tenugui_out/draft.toml)] [--stdout]` → 実態から作る下書き。列ごとに 数量（値の5割以上が数値＋既知の単位。最頻の単位に `to`）→ 複合表記（2つ以上の数値・±×～~ を含む値が2割以上。preset tolerance/tolerance_range/range か、形ごとの `[[field.case]]`）→ 表記ゆれ（`[synonyms.<列名>]`。exact と similar の両方。英数字だけ違う値 SUS304/SUS304L は束ねない。値が50種類以下なら全値を表に載せ `on_unknown="warn"`、多ければ `"keep"`）の順に1つ作る。作った下書きは今のデータで変換してみて `# 試行:` にエラー・警告の件数を書く。冒頭の `#   列: ルール|要確認|ルールなし — 理由` が全列の一覧（値は出さない。値は各ルールの所に出る。空と抽出NG印だけの列を除く）。`要確認` は similar を束ねた・数値の出力列名を位置で付けた（`<列>_n1`、数値の個数が違う形は `<列>_<k>値_n1`。単位で区別できれば `<列>_<単位>`）・そろえられない単位がある・試行で問題が出た のどれか。chozu の結合出力（先頭が 元ファイル, シート名）は2列ともキーとして扱う。`[settings] ignore_columns` に当たる列（既定は chozu の補助列 `missing_info\d*`、重複で `#2` が付いたものも）は対象外。**下書きは必ず `check` と `try` で検証してから使う**
 - `tenugui survey IN [--all] --format json`（`-k` なし）→ 全列の概況 `{schema:"tenugui.survey_overview/1", rows, columns:[{column, filled, ng, distinct, shape_count, shapes[{shape,count,distinct,examples[]}]}]}`。既定は数値を含み形が2種類以上の列だけ。`-k 列` の結果にも `shapes[]` が入る
+- `tenugui survey IN --mask [--all] [-k 列|列N ...] [--show 列 ...] [--show-names] [--top N] [-o FILE] [--format json]` → 実際の値と列名を出さない集計 `{schema:"tenugui.survey_masked/1", rows, names_masked, columns:[{column, masked, filled, ng, distinct, shape_count, shapes[{shape,count,distinct,decimal,examples[]}], variant_groups{exact,similar}}]}`。列名は `列1` `列2` …（CSV の左からの番号）。形は 数値 `#`・記号・表にある単位・一般的な語（約、以上、なし など）だけを残し、ほかは `〈英大2〉〈英小3〉〈英4〉〈漢4〉〈ひら2〉〈カナ5〉〈他1〉`（種類と文字数。10 を超えたら `10+`）。`examples` は形から作った架空の値。`variant_groups` は表記ゆれの候補の組数。`--show 列` は、人が見せてよいと決めた列だけ値と列名を出す。列名の対応表を `tenugui_out/<入力名>_columns.csv` に書く（実データ。読まない・渡さない）
+- `tenugui convert IN -c R --mask [--format json]` → 変換はふだんどおり行い、画面と JSON には実際の値・列名・ファイル名を出さない。`{schema:"tenugui.convert_masked/1", ok, results:[{input:"入力N", ok, rows, counts, corrected, held, changed_cells, verification{ok,violations,lost_cells}, not_idempotent, issue_groups[{column,code,severity,shape,count,distinct,decimal,example,meaning,hint}]}]}`。`column` は `列N`（計算した列は `計算した列N`）。変換できなかった入力は `problem` だけが入り、理由は出さない（人が `--mask` なしで確かめる）
+- `tenugui convert ... [--share-issues FILE] [--share-masked FILE]` → 人に渡す用の HTML も書く（入力が1つのときだけ）。issues = 問題のあるセルと訂正・保留だけ（載る値は本物）、masked = `--mask` と同じ内容
+- レポート（HTML / JSON / ログ）の `input` `config` `command` `files` は、場所を除いたファイル名だけ。場所が要るなら convert の標準出力の JSON の `files` を使う
+- `tenugui unmask R --names CSV [-o FILE]` → `列N` で書いたルールTOMLを、対応表で本当の列名に戻す（既定の出力: 対応表と同じフォルダの `<ルール名>_named.toml`）。`列5_下限` のような出力列名の中も戻す。対応表に無い番号があれば終了コード 2
 - `tenugui survey IN [--all] [-c R] -o FILE` → 概況を表（列, 形の種類, 件数, 形, 例。列名・種類数は各列の先頭行だけ）で書き出す。拡張子 `.xlsx` なら Excel、それ以外は CSV（utf-8-sig）。`--format json` で `{schema:"tenugui.export/1", files[]}`。`-k` と併用は終了コード 2。agent が形を読むなら `--format json`（`-o` なし）のほうが扱いやすい
 - convert の JSON に追加: `issue_groups[{column,out,code,severity,shape,count,examples[],rows[],message,hint}]`（件数順）, `case_coverage[{column,cases[{case,label,count}],unmatched,empty,ng}]`。**大きなCSVでは `--max-issues 0` を付け、`issue_groups` だけ読む**
 - `tenugui suggest IN -c R [--max-groups N] --format json` → `{schema:"tenugui.suggest/1", rows, groups:[{...issue_groupsと同じ..., suggestion:{kind, toml, note, confidence}}], groups_truncated}`。kind: `add_case`（既存の case 形式に足す）/ `to_case`（単一の書式を case 形式に直して足す）/ `to_pattern`（plain な field を分割に変える）/ `use_to` / `add_strip_unit` / `add_default_unit` / `add_synonym` / `none`。confidence: medium / low / none。**部品と出力列の対応は左からの順の推測**（`#~#mm` の2つ目は許容差ではなく上限、など）なので必ず意味を確認する。ファイルは書かない
@@ -230,6 +250,7 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - `tenugui lock IN -c R` → R.lock.json に列構成を記録。以後 check/convert が列の増減を C003 で報告
 
 ## 6. 推奨ループ（agent）
+最初に 0a（見てよい範囲を人に聞く）。以下は「見てよい」と言われた場合。伏せた集計だけのときは 0a の B に従う。
 0. `schema --format json` で書き方を確認する。文字コードは自動で見分ける。「文字コードを決められません」（終了コード 2）で止まったら、出てきた2通りの見出しのうち正しいほうの `encoding_in` だけを書いた TOML を作り、以後 `-c` で渡す。見出しが不自然なら推測で決めず、人に見せて聞く
 1. `survey IN --format json` で、ばらつきのある列と形を把握する（1列を詳しく見るなら `-k 列`）。または `draft`。列や行が多くて出力が大きいときは、`-k 列 --top 10` で1列ずつ見る。CSV を丸ごと読み込まない
 2. TOML を書く。複合表記は形をそのまま `pattern` に書き `parts` で列に割り当てる。形が複数ある列は `[[field.case]]`。正規表現（`match` / `extract` / `sub`）は TOML の**リテラル文字列 `'...'`**で書く（`"\d"` は構文エラー）

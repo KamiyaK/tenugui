@@ -192,3 +192,111 @@ def test_encoding_is_shown_and_can_be_chosen(screen, work):
         next(find(root, "TButton", "形を集計")).invoke()
         assert "→ UTF-8（自動判定）" in labels()
     screen(script)
+
+
+def tab(root, name):
+    nb = next(find(root, "TNotebook"))
+    t = next(t for t in nb.tabs() if nb.tab(t, "text") == name)
+    nb.select(t)
+    root.update()
+    return root.nametowidget(t)
+
+
+def test_synonym_tab_makes_a_rule_file(screen, work, monkeypatch):
+    from tkinter import filedialog
+    (work / "in.csv").write_text("品番,材質\n1,SUS304\n2,sus-304\n3,ステンレス\n4,SUS304L\n5,鉄\n", encoding="utf-8")
+    made = work / "made.toml"
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **k: str(made))
+
+    def script(root, asked):
+        press(root, "<Control-o>")
+        t = tab(root, "同義語")
+        tree, col = next(find(t, "Treeview")), next(find(t, "TCombobox"))
+        push = lambda name: next(find(t, "TButton", name)).invoke()
+        push("値を並べる")
+        assert col.cget("values") == ("品番", "材質")
+        col.set("材質")
+        col.event_generate("<<ComboboxSelected>>")
+        root.update()
+        val = lambda i: tree.item(i, "values")
+        pick = lambda *names: (tree.selection_set([i for i in tree.get_children() if val(i)[2].split(" / ")[0] in names]), root.update())
+        assert len(tree.get_children()) == 4                              # SUS304 と sus-304 は1行
+        entry = next(find(t, "TEntry"))
+        pick("ステンレス", "SUS304")
+        entry.delete(0, "end")
+        entry.insert(0, "SUS304")
+        push("まとめる")
+        assert asked["yesno"] == []
+        asked["answer"] = False
+        pick("SUS304L")
+        entry.delete(0, "end")
+        entry.insert(0, "SUS304")
+        push("まとめる")                                                   # 英数字だけ違う値は、まとめる前に聞く
+        assert "SUS304L" in asked["yesno"][-1]
+        pick("SUS304L")
+        assert val(tree.selection()[0])[0] == "未登録"
+        push("それぞれ別の正式名にする")
+        n = len(asked["yesno"])
+        col.set("品番")
+        col.event_generate("<<ComboboxSelected>>")                        # 保存前に列を変えようとしたら聞く
+        root.update()
+        assert len(asked["yesno"]) == n + 1 and col.get() == "材質"
+        push("ルールTOMLに保存")
+        press(root, "<F5>")
+    screen(script)
+    assert '"SUS304" = ["ステンレス"]' in made.read_text(encoding="utf-8")
+    out = (work / "tenugui_out" / "in_tenugui.csv").read_text(encoding="utf-8-sig")
+    assert out == "品番,材質\n1,SUS304\n2,SUS304\n3,SUS304\n4,SUS304L\n5,鉄\n"
+
+
+def test_masked_shapes_in_screen(screen, work, monkeypatch):
+    from tkinter import filedialog
+    (work / "in.csv").write_text("型式,得意先\nHX-20A,極秘工業\nhx-20a,極秘(株)\n", encoding="utf-8")
+    (work / "ai.toml").write_text('schema_version = 1\n[[field]]\nsrc = "列1"\nsub = [["a", "b"]]\n', encoding="utf-8")
+    answers = iter([str(work / "in.csv"), str(work / "ai.toml"), str(work / "tenugui_out" / "in_columns.csv")])
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **k: str(work / "named.toml"))
+
+    def script(root, asked):
+        monkeypatch.setattr(filedialog, "askopenfilename", lambda **k: next(answers))
+        press(root, "<Control-o>")
+        t = tab(root, "形")
+        tree = next(find(t, "Treeview"))
+        text = lambda: str([tree.item(i, "values") for i in tree.get_children()])
+        next(find(t, "TCheckbutton", "全ての列")).invoke()
+        next(find(t, "TButton", "集計する")).invoke()
+        assert "極秘" in text()
+        next(find(t, "TCheckbutton", "値と列名を伏せる")).invoke()
+        assert tree.get_children() == ()                                  # 切り替えたら、前の表は残さない
+        next(find(t, "TButton", "集計する")).invoke()
+        assert "列1" in text() and "〈漢4〉" in text() and "極秘" not in text() and "型式" not in text() and "HX" not in text()
+        next(find(t, "TButton", "伏せた列名を戻す")).invoke()
+    screen(script)
+    assert 'src = "型式"' in (work / "named.toml").read_text(encoding="utf-8")
+
+
+def test_new_tabs_fit_in_the_window(screen):
+    def script(root, asked):
+        for name in ("形", "同義語", "内訳と修正案"):
+            for w in [*find(tab(root, name), "TButton"), *find(tab(root, name), "TCheckbutton")]:
+                assert w.winfo_ismapped() and w.winfo_width() >= w.winfo_reqwidth(), w.cget("text")
+                assert w.winfo_rootx() + w.winfo_width() <= root.winfo_rootx() + root.winfo_width(), w.cget("text")
+    screen(script)
+
+
+def test_share_buttons(screen, work, monkeypatch):
+    from tkinter import filedialog
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **k: str(work / k["initialfile"]))
+
+    def script(root, asked):
+        press(root, "<Control-o>")
+        next(find(root, "TCombobox")).set(str(work / "r.toml"))
+        t = tab(root, "内訳と修正案")
+        next(find(t, "TButton", "渡す用: 伏せて")).invoke()
+        assert asked["warn"] and not (work / "伏せたレポート.html").exists()          # 変換の前は作らない
+        press(root, "<F5>")
+        next(find(t, "TButton", "渡す用: 伏せて")).invoke()
+        next(find(t, "TButton", "渡す用: 問題だけ")).invoke()
+    screen(script)
+    assert "abc" in (work / "問題のあるところ.html").read_text(encoding="utf-8")
+    masked = (work / "伏せたレポート.html").read_text(encoding="utf-8")
+    assert "〈英小3〉" in masked and "len" not in masked.split("</style>")[1]

@@ -1,5 +1,6 @@
 """0.8.0: 出力の整理（CSV + HTML + JSON）/ HTMLレポート / 少数派の形の警告 C131 / --version"""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -74,14 +75,14 @@ def test_convert_writes_csv_html_json_only(work, capsys):
     assert main(["convert", str(work / "in.csv"), "-c", str(work / "r.toml"), "--format", "json"]) == 0
     d = json.loads(capsys.readouterr().out)
     out = work / "tenugui_out"
-    assert sorted(p.name for p in out.iterdir()) == ["in_tenugui.csv", "in_tenugui.html", "in_tenugui.json"]
+    assert sorted(p.name for p in out.iterdir() if p.name != ".gitignore") == ["in_tenugui.csv", "in_tenugui.html", "in_tenugui.json"]
     assert sorted(d["files"]) == ["html", "json", "output"]
     rep = json.loads((out / "in_tenugui.json").read_text(encoding="utf-8"))
     assert rep["schema"] == "tenugui.report/1" and rep["version"] == __version__
     assert rep["counts"] == {"error": 1, "warning": 0} and rep["issues"][0]["raw"] == "<b>約</b>330"
     assert rep["issue_groups"][0]["code"] == "C111" and rep["verification"]["ok"]
     assert rep["verification"]["dropped_columns"] == [{"column": "len", "failed_rows": 1}]
-    assert rep["files"] == d["files"] and len(rep["config_sha"]) == 12
+    assert rep["files"] == {k: Path(v).name for k, v in d["files"].items()} and len(rep["config_sha"]) == 12
 
 
 def test_html_report_marks_cells_and_escapes(work, capsys):

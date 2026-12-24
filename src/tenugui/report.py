@@ -193,6 +193,21 @@ def _e(s) -> str:
     return html.escape(str(s), quote=True)
 
 
+def file_name(path: str | None) -> str | None:
+    """場所を除いたファイル名。Windows の区切り（\\）も、どの OS でも区切りとして扱う。"""
+    return re.split(r"[\\/]", str(path))[-1] if path else path
+
+
+def without_folders(args: list[str]) -> str:
+    """コマンドの記録から、フォルダの場所を消してファイル名だけにする（ユーザー名や案件名が入っていることがある）。"""
+    def bare(t: str) -> str:
+        opt, eq, v = t.partition("=") if t.startswith("-") else ("", "", t)
+        if not re.search(r"[\\/]", v):
+            return t
+        return opt + eq + (re.split(r"[\\/]+", v.rstrip("\\/"))[-1] or "…")
+    return " ".join(bare(t) for t in args)
+
+
 def build_report(*, version: str, command: str, input_path: str, config_path: str, config_sha: str,
                  header_sha: str, rows: int, errors: int, warnings: int, files: dict, groups: list[dict],
                  coverage: list[dict], issues: list[dict], changes: list[dict], verification: dict,

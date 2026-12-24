@@ -231,7 +231,7 @@ def test_convert_without_corrections_file_keeps_old_outputs(work, capsys):
     j = json.loads(capsys.readouterr().out)
     assert code == 0 and "fix" not in j["files"]
     assert j["provenance"]["corrections_file"] is None and j["provenance"]["fix_requests"] == []
-    assert sorted(p.name for p in (work / "tenugui_out").iterdir()) == [
+    assert sorted(p.name for p in (work / "tenugui_out").iterdir() if p.name != ".gitignore") == [
         "in_tenugui.csv", "in_tenugui.html", "in_tenugui.json"]
     html = (work / "tenugui_out" / "in_tenugui.html").read_text(encoding="utf-8")
     assert "修正依頼リスト" not in html and "保留（変換していない）" not in html

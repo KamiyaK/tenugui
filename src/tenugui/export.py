@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from .outdir import make_out_dir
+
 Table = tuple[str, list[str], list[list]]      # (表名, 見出し, 行)
 
 _BAD_SHEET = re.compile(r"[\[\]:*?/\\]")
@@ -22,7 +24,7 @@ _XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
 def export_tables(path: str | Path, tables: list[Table]) -> list[Path]:
     """表を書き出し、書いたファイルの一覧を返す。"""
     p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    make_out_dir(p.parent)
     if p.suffix.lower() == ".xlsx":
         write_xlsx(p, tables)
         return [p]

@@ -336,7 +336,7 @@ def test_unencodable_output_leaves_no_partial_files(tmp_path, capsys, enc, text)
     write(tmp_path / "r.toml", f'schema_version = 1\n[settings]\nencoding_out = "{enc}"\n[[field]]\nsrc = "v"\nto = "mm"\n')
     code, out, err = run(capsys, "convert", tmp_path / "in.csv", "-c", tmp_path / "r.toml")
     assert code == 2 and "encoding_out" in err and "encoding_in" not in err
-    assert list((tmp_path / "tenugui_out").iterdir()) == []
+    assert [p.name for p in (tmp_path / "tenugui_out").iterdir()] == [".gitignore"]
 
 
 def test_failed_run_keeps_the_previous_outputs_intact(tmp_path, capsys):
@@ -361,7 +361,7 @@ def test_broken_lock_file_is_a_message_not_a_traceback(work, capsys, body, cmd):
            ["convert", work / "in.csv", "-c", work / "r.toml"]
     code, out, err = run(capsys, *args)
     assert code == 2 and "lock" in err and "tenugui lock" in err
-    assert not (work / "tenugui_out").exists() or not list((work / "tenugui_out").iterdir())
+    assert not (work / "tenugui_out").exists() or [p.name for p in (work / "tenugui_out").iterdir()] == [".gitignore"]
 
 
 def test_lock_roundtrip_still_works(work, capsys):

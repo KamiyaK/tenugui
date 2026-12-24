@@ -95,7 +95,7 @@ def test_agent_guide_command(capsys):
     assert run("--section", "2")[1].startswith("## 2. キー表")
     assert Path(run("--path")[1].strip()).read_text(encoding="utf-8") == DOC
     assert cli.main(["agent-guide", "--section", "99"]) == 2
-    assert "あるのは: 0, 1, 2" in capsys.readouterr().err
+    assert "あるのは: 0, 0a, 1, 2" in capsys.readouterr().err
 
 
 def test_trace_stages_are_documented():
