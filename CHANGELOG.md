@@ -12,6 +12,12 @@
 ### 追加
 - `tenugui agent-guide`: agent 向けの仕様書（AGENT_REFERENCE）をパッケージに入れ、入っている版と同じものを表示する。
   `--toc` で章の一覧、`--section 2d` で1章だけ（`chozu agent-guide` と同じ使い方）
+- UI のキー操作: `F5` で変換、`Ctrl+O` で入力CSVを選ぶ、`Ctrl+C` で表示中のタブの表をコピー、`F1` でキーの一覧。
+  chozu の画面と同じキーは同じ意味にしている
+- UI の「コピー」ボタン: 表示中のタブの表を、Excel に貼れる形でコピーする
+- UI が、チェックボックスと最近使ったルールTOML（5件まで。欄の▼から選ぶ）を覚える。入力CSV・出力CSV は覚えない。
+  保存先は自分のPCのユーザーフォルダだけ
+- UI で、前の結果を上書きする前に確認を出す。同じ画面で同じ入力を変換し直すときは出さない
 
 ### ドキュメント
 - AGENT_REFERENCE に抜けていたオプションを足した（`survey --top`、`compare --encoding`、`try --format` など）。

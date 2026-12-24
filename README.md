@@ -304,7 +304,7 @@ tenugui compare old_out.csv new_out.csv                        # 出力CSV同士
 - `lock`: 列構成を `*.lock.json` に記録し、以後 chozu 側の列の増減を C003 で警告
 - `survey` が表記ゆれ候補（exact / similar）と複合表記の例を出す。`draft` が実態からルールの下書きを作る（数字違いの型番は束ねない）
 - agent向け: `--format json`（check/convert/survey/try）、`try`（CSVなしで段階ごとの途中経過を見る）、`--fail-on`、問題ごとの `hint`、`AGENT_REFERENCE.md`
-- 簡易UI: `tenugui ui`（tkinter。検証・変換・問題一覧・変更・プレビュー・試し打ち）
+- 簡易UI: `tenugui ui`（tkinter。検証・変換・問題一覧・変更・プレビュー・試し打ち）。`F1` でキーの一覧（`F5` 変換、`Ctrl+C` 表をコピー など）
 
 ## 方針（決めたこと）
 - 換算できるのは単位表にある同一次元だけ。未定義の単位・次元違い・数値で読めない値は **黙って通さず** 変換レポートに出す
