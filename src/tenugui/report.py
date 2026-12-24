@@ -18,11 +18,11 @@ DISPLAY_CHARS = 80        # 表のセルに出す文字数。長い値は省略�
 
 _CSS = """
 :root{--bg:#fff;--fg:#1c1c1c;--mut:#666;--line:#d8d8d8;--head:#f3f3f1;
---err:#fbd5d5;--errb:#c0392b;--warn:#fdf0b8;--warnb:#a67c00;--chg:#dcefdc;--ng:#e4e4e4;--src:#fafaf7;
---cor:#d6e6fb;--corb:#1f5fae;--hold:#ead9f7;--holdb:#6b3fa0;--fmt:#fde2c8;--fmtb:#b4570b}
+--err:#fbd5d5;--errb:#a93226;--warn:#fdf0b8;--warnb:#7d5d00;--chg:#dcefdc;--ng:#e4e4e4;--src:#fafaf7;
+--cor:#d6e6fb;--corb:#1f5fae;--hold:#ead9f7;--holdb:#6b3fa0;--fmt:#fde2c8;--fmtb:#9a4a08;--ok:#2e7d32}
 @media (prefers-color-scheme:dark){:root{--bg:#1b1b1b;--fg:#e8e8e8;--mut:#a0a0a0;--line:#444;--head:#2a2a2a;
 --err:#5a2323;--errb:#ff8a80;--warn:#57480f;--warnb:#ffd54f;--chg:#1f3d24;--ng:#3a3a3a;--src:#222;
---cor:#1d3557;--corb:#8ab4f8;--hold:#40295c;--holdb:#c9a4f5;--fmt:#5a3414;--fmtb:#ffb074}}
+--cor:#1d3557;--corb:#8ab4f8;--hold:#40295c;--holdb:#c9a4f5;--fmt:#5a3414;--fmtb:#ffb074;--ok:#81c784}}
 *{box-sizing:border-box}
 body{margin:0;padding:20px 24px 60px;background:var(--bg);color:var(--fg);
 font:14px/1.5 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif}
@@ -51,7 +51,7 @@ td.err{background:var(--err)}td.warn{background:var(--warn)}td.chg{background:va
 .tag{font-size:10px;font-weight:700;margin-left:6px;padding:0 4px;border-radius:3px;border:1px solid currentColor}
 td.err .tag{color:var(--errb)}td.warn .tag{color:var(--warnb)}
 .legend span{display:inline-block;padding:1px 8px;margin-right:8px;border-radius:3px;font-size:12px}
-.ok{color:#2e7d32;font-weight:700}.bad{color:var(--errb);font-weight:700}
+.ok{color:var(--ok);font-weight:700}.bad{color:var(--errb);font-weight:700}
 code{font-family:ui-monospace,Consolas,monospace;font-size:12px}
 label.f{font-size:13px;margin-right:16px}
 body.only tr.clean{display:none}

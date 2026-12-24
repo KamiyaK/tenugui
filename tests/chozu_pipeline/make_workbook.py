@@ -76,5 +76,36 @@ def build(path: str | Path) -> Path:
     return path
 
 
+# 結合出力（--merge）用。同じ名前のブックが2つのフォルダにあり、chozu が 元ファイル にフォルダ名を付ける。
+# 読点で並べた数値、TRUE / FALSE、桁区切りの表示形式を含む
+MERGE_BOOKS: list[tuple[str, list[tuple[str, dict]]]] = [
+    ("10月/仕様書.xlsx", [
+        ("P001", dict(part="M-001", kind="標準", width="10、10、5", length="330±15mm", rating="1,000,000", time=True)),
+        ("P002", dict(part="M-002", kind="標準", width="35nm", length="330±15mm", rating="900W", time=False))]),
+    ("11月/仕様書.xlsx", [
+        ("P002", dict(part="M-003", kind="標準", width="35nm", length="330±15mm", rating="10/20", time=30))]),
+]
+
+
+def build_merge_books(root: str | Path) -> list[Path]:
+    res = []
+    for name, sheets in MERGE_BOOKS:
+        wb = Workbook()
+        wb.remove(wb.active)
+        for sheet, v in sheets:
+            ws = wb.create_sheet(sheet)
+            ws.cell(1, 1, "発 行")
+            ws.cell(1, 3, dt.datetime(2026, 4, 1))
+            ws.cell(5, 1, "1.寸法")
+            ws.cell(9, 1, "2.試験")
+            for key, label, row in LABELS:
+                put(ws, row, label, v[key])
+        path = Path(root) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(path)
+        res.append(path)
+    return res
+
+
 if __name__ == "__main__":
     print(build(sys.argv[1] if len(sys.argv) > 1 else "pipeline.xlsx"))

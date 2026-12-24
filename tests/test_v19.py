@@ -138,3 +138,31 @@ def test_every_report_names_the_row_the_same_way(header, tmp_path, capsys):
     t = embedded_table((out / "m_tenugui.html").read_text(encoding="utf-8"))
     assert [r[2] for r in t["rows"]] == [name(n) for n in (1, 2, 3, 4)]
     assert t["h1"][1][0] == " / ".join(header[:2])
+
+
+# ================================================================ 3. 色の付いたセルの文字が読めるか
+def _luminance(color):
+    v = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    v = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in v]
+    return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+
+
+def _contrast(a, b):
+    lo, hi = sorted((_luminance(a), _luminance(b)))
+    return (hi + .05) / (lo + .05)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_colored_text_is_readable(theme):
+    """印（C101・保留 など）と本文の文字は、背景とのコントラスト比 4.5 以上（chozu のテストと同じ基準）。"""
+    import re
+
+    from tenugui import report
+    light, dark = (dict(re.findall(r"--(\w+):(#[0-9a-f]+)", b)) for b in re.findall(r":root\{(.*?)\}", report._CSS, re.S))
+    v = {k: "#" + "".join(ch * 2 for ch in c[1:]) if len(c) == 4 else c
+         for k, c in ({**light, **dark} if theme == "dark" else light).items()}
+    marks = ("err", "warn", "cor", "hold", "fmt")
+    pairs = [(m + "b", m) for m in marks] + [(m + "b", "bg") for m in marks] + [("ok", "bg")]
+    pairs += [("mut", b) for b in ("bg", "src", "head")] + [("fg", b) for b in (*marks, "chg", "ng", "bg", "head")]
+    low = {p: round(_contrast(v[p[0]], v[p[1]]), 2) for p in pairs if _contrast(v[p[0]], v[p[1]]) < 4.5}
+    assert low == {}

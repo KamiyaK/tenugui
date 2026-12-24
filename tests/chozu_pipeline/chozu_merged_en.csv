@@ -1,0 +1,4 @@
+﻿Source file,Sheet,issue_date,part_no,kind,missing_info0,missing_info1,width,length,missing_info0,missing_info1,rating,test_time,note,missing_info0,missing_info1
+10月/仕様書.xlsx,P001,2026-04-01,M-001,標準,,,10、10、5,330±15mm,,,"1,000,000",TRUE,,,
+10月/仕様書.xlsx,P002,2026-04-01,M-002,標準,,,35nm,330±15mm,,,900W,FALSE,,,
+11月/仕様書.xlsx,P002,2026-04-01,M-003,標準,,,35nm,330±15mm,,,10/20,30,,,
