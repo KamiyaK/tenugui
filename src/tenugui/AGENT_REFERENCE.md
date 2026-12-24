@@ -34,7 +34,7 @@
 - 数値のあとの残り全部を単位として読む。`4(二重)` は C103。`match` で分ける
 
 ## 2. キー表
-`[settings]` `encoding_in`(utf-8-sig) `encoding_out`(utf-8-sig) `passthrough`(true) `keep`([]) `reserved`(['^NG\d*$']) `on_error`(keep|empty) `rare_shape`(0.05。C131 の閾値、0 で無効) `null_values`([]。空として扱う値) `ignore_columns`(['missing_info\d*(#\d+)?']。draft・survey の対象外の列。列名に全体一致。書くと既定を置き換える)
+`[settings]` `encoding_in`(auto) `encoding_out`(utf-8-sig) `passthrough`(true) `keep`([]) `reserved`(['^NG\d*$']) `on_error`(keep|empty) `rare_shape`(0.05。C131 の閾値、0 で無効) `null_values`([]。空として扱う値) `ignore_columns`(['missing_info\d*(#\d+)?']。draft・survey の対象外の列。列名に全体一致。書くと既定を置き換える)
 
 `[units.<次元>]` `base`=基準単位、`単位 = 倍率`（文字列可: `inch = "25.4"`）。式定義: `"°C" = { to_base = "x + 273.15", from_base = "x - 273.15" }`（変数は x のみ、base は倍率で定義された単位）
 既定の次元: length mm / voltage V / current A / resistance Ω / power W / mass g / time s / pressure Pa / frequency Hz / ratio % / temperature K(°C, °F は式)
@@ -230,7 +230,7 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - `tenugui lock IN -c R` → R.lock.json に列構成を記録。以後 check/convert が列の増減を C003 で報告
 
 ## 6. 推奨ループ（agent）
-0. `schema --format json` で書き方を確認する。最初のコマンドが「文字コードが合いません」（終了コード 2）で止まったら、CSV は UTF-8 ではない。Excel で保存した CSV なら `[settings] encoding_in = "cp932"` だけを書いた TOML を作り、以後 `-c` で渡す
+0. `schema --format json` で書き方を確認する。文字コードは自動で見分ける。「文字コードを決められません」（終了コード 2）で止まったら、出てきた2通りの見出しのうち正しいほうの `encoding_in` だけを書いた TOML を作り、以後 `-c` で渡す。見出しが不自然なら推測で決めず、人に見せて聞く
 1. `survey IN --format json` で、ばらつきのある列と形を把握する（1列を詳しく見るなら `-k 列`）。または `draft`。列や行が多くて出力が大きいときは、`-k 列 --top 10` で1列ずつ見る。CSV を丸ごと読み込まない
 2. TOML を書く。複合表記は形をそのまま `pattern` に書き `parts` で列に割り当てる。形が複数ある列は `[[field.case]]`。正規表現（`match` / `extract` / `sub`）は TOML の**リテラル文字列 `'...'`**で書く（`"\d"` は構文エラー）
 3. 代表的な値を `[[test]]` にする（`try ... --as-test` の出力を、値を確認してから貼る）
@@ -283,6 +283,7 @@ Q1. 材質「ステンレス」は SUS304 と同じですか
 - 数値の列に決まった文字が混ざる（`8mm`, `10mm`, `分光`）→ `[[field.case]]` で、1つ目 `pattern = "#mm"` を数値の列へ、2つ目 `match = '^(?P<kind>分光|拡散)$'` を文字の列へ。決めていない文字は C111 で気づける
 
 ## 7. 落とし穴
+- **入力の文字コード**（`encoding_in` の既定 `auto`）: BOM → UTF-8 で全体が読める → cp932 / EUC-JP の片方だけで読める → 両方で読めたらルールの列名と見出しが合うほう → 決まらなければ終了コード 2（候補ごとの見出しを出す。`encoding_in` を書く）。どう読んだかは `input_encoding:{encoding, how: auto|bom|setting, notes[]}`（convert / check / survey / suggest / verify の JSON と、JSON レポート）。`notes` があるか、見出しが読めない文字なら人に見せる。`"shift_jis"` は cp932 として読む。`encoding_out` は入力に関係なく utf-8-sig
 - **入力CSVの読み方**: ヘッダより前の `# ` で始まる行だけがコメント（chozu の NG 一覧の1行目）。ヘッダより後ろは `#004` のような値もデータ。改行だけの行は飛ばすが `,,,` は残す。ヘッダより列の多い行に値があれば止まる（終了コード 2）。重複した列名には `#2`, `#3` が付く（chozu の `missing_info0` / `missing_info1` は節ごとに同名で出るので、2つ目以降は `missing_info0#2` …）
 - **chozu の `--merge` 出力**は先頭列が `元ファイル`、2列目が `シート名`。tenugui の報告の `key` と訂正ファイルの `key` は `仕様書.xlsx / P002` の形になる（2d「key の書き方」）
 - **値 `NG` / `NG1` / `NG2` は抽出NG印として触らずに通す**（`[settings] reserved`）。帳票に本当に「NG」と書いてある値も同じ扱いになる

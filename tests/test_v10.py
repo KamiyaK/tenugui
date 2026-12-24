@@ -78,6 +78,9 @@ def test_ui_builds_and_buttons_run_with_fake_tkinter(work, monkeypatch):
         def set(self, v):
             self.v = v
 
+        def trace_add(self, *a):
+            pass
+
     buttons = {}
 
     def button(parent=None, text="", command=None, **kw):

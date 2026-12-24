@@ -169,3 +169,26 @@ def test_every_button_fits_in_the_window(screen):
         shown = {str(w.cget("text")) for w in find(root, "TButton") if w.winfo_ismapped()}
         assert {"変換 (F5)", "レポートを開く", "出力フォルダを開く", "コピー (Ctrl+C)"} <= shown
     screen(script)
+
+
+def test_encoding_is_shown_and_can_be_chosen(screen, work):
+    (work / "in.csv").write_bytes("品番,len\n1,40mm\n".encode("euc_jp"))           # cp932 でも読める短いファイル
+    (work / "other.csv").write_text("k,len\nA,4cm\n", encoding="utf-8")
+
+    def script(root, asked):
+        log = next(w for w in find(root, "Text"))
+        enc = next(w for w in find(root, "TCombobox") if "EUC-JP" in w.cget("values"))
+        labels = lambda: [str(w.cget("text")) for w in find(root, "TLabel")]
+        press(root, "<Control-o>")
+        next(find(root, "TButton", "形を集計")).invoke()
+        assert "決められません" in log.get("1.0", "end") and "品番" in log.get("1.0", "end")
+        enc.set("EUC-JP")
+        enc.event_generate("<<ComboboxSelected>>")
+        next(find(root, "TButton", "形を集計")).invoke()
+        assert "→ EUC-JP（指定どおり）" in labels()
+        next(find(root, "TEntry")).delete(0, "end")
+        next(find(root, "TEntry")).insert(0, str(work / "other.csv"))
+        assert enc.get() == "自動"                                                 # 次のファイルまで持ち越さない
+        next(find(root, "TButton", "形を集計")).invoke()
+        assert "→ UTF-8（自動判定）" in labels()
+    screen(script)

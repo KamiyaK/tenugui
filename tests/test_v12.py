@@ -85,6 +85,9 @@ def test_ui_export_current_tab_with_fake_tkinter(tmp_path, monkeypatch):
         def set(self, v):
             self.v = v
 
+        def trace_add(self, *a):
+            pass
+
     class Tree(MagicMock):
         def __init__(self, *a, columns=(), **kw):
             super().__init__()

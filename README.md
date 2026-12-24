@@ -187,6 +187,7 @@ tenugui convert examples/quickstart_input.csv -c examples/quickstart.toml
 ```
 
 ```
+文字コード: UTF-8（BOM 付き）（先頭の印で判定）
 5 行を変換 → examples/tenugui_out/quickstart_input_tenugui.csv
 エラー 1 件 / 警告 1 件
       1 件  C121 材質  形 ステンレス  例 ['ステンレス']
@@ -261,7 +262,8 @@ AI に頼むときは、CSV のサンプルと一緒に「先に `tenugui agent-
 
 - Python 3.11 以上。ほかに必要なものはありません(標準ライブラリだけで動きます)
 - Windows と Linux で自動テストをしています
-- 入力は CSV(UTF-8 が既定。Shift_JIS は `encoding_in = "cp932"`)。Excel ファイルは直接読めません
+- 入力は CSV。文字コードは自動で見分けます(UTF-8・Shift_JIS・EUC-JP など)。出力は UTF-8 で、Excel でそのまま開けます。
+  Excel ファイルは直接読めません
 - 表示は日本語だけです
 - HTML レポートの表を見るには、新しい Edge / Chrome / Firefox / Safari が必要です
 

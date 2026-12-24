@@ -102,7 +102,7 @@ def test_oversized_cell_does_not_crash(tmp_path, rules, capsys):
 
 @pytest.mark.parametrize("text,enc,msg", [
     ("k\ta\nr1\t7mm\n", "utf-8-sig", "タブ区切り"), ("k;a\nr1;7mm\n", "utf-8-sig", "セミコロン区切り"),
-    ("k,a\nあ,7mm\n", "cp932", "文字コード"), ("k,a\nr1,7mm\n", "utf-16", "文字コード"), ("", "utf-8", "空のCSV")])
+    ("", "utf-8", "空のCSV")])
 def test_wrong_file_kinds_get_a_plain_message(tmp_path, rules, capsys, text, enc, msg):
     p = write(tmp_path / "in.csv", text, enc)
     assert main(["convert", str(p), "-c", str(rules)]) == 2

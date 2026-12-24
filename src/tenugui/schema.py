@@ -19,7 +19,8 @@ def K(type_: str, desc: str, default=None, **extra) -> dict:
 
 
 SETTINGS = {
-    "encoding_in": K("string", "入力CSVの文字コード", "utf-8-sig"),
+    "encoding_in": K("string", "入力CSVの文字コード。auto = 自動で見分ける（UTF-8 / cp932 / EUC-JP / BOM 付き UTF-16）。"
+                              "書けばそのとおりに読む。shift_jis は cp932 として読む", "auto"),
     "encoding_out": K("string", "出力CSVの文字コード", "utf-8-sig"),
     "passthrough": K("bool", "ルールのない列もそのまま出力する", True),
     "keep": K("string[]", "passthrough = false のときに残す列", []),
