@@ -11,18 +11,18 @@ import unicodedata
 from pathlib import Path
 
 from .core import Config, Issue, _is_reserved, is_case_warn_code, uniquify
-from .corrections import KIND_LABEL, Provenance
+from .corrections import KIND_LABEL, Provenance, is_merged, row_name
 
 MAX_HTML_ROWS = 2000      # これを超える入力は、問題のある行だけを表に載せる
 DISPLAY_CHARS = 80        # 表のセルに出す文字数。長い値は省略し、全文はカーソルを合わせると出る
 
 _CSS = """
 :root{--bg:#fff;--fg:#1c1c1c;--mut:#666;--line:#d8d8d8;--head:#f3f3f1;
---err:#fbd5d5;--errb:#c0392b;--warn:#fdf0b8;--warnb:#a67c00;--chg:#dcefdc;--ng:#e4e4e4;--src:#fafaf7;
---cor:#d6e6fb;--corb:#1f5fae;--hold:#ead9f7;--holdb:#6b3fa0;--fmt:#fde2c8;--fmtb:#b4570b}
+--err:#fbd5d5;--errb:#a93226;--warn:#fdf0b8;--warnb:#7d5d00;--chg:#dcefdc;--ng:#e4e4e4;--src:#fafaf7;
+--cor:#d6e6fb;--corb:#1f5fae;--hold:#ead9f7;--holdb:#6b3fa0;--fmt:#fde2c8;--fmtb:#9a4a08;--ok:#2e7d32}
 @media (prefers-color-scheme:dark){:root{--bg:#1b1b1b;--fg:#e8e8e8;--mut:#a0a0a0;--line:#444;--head:#2a2a2a;
 --err:#5a2323;--errb:#ff8a80;--warn:#57480f;--warnb:#ffd54f;--chg:#1f3d24;--ng:#3a3a3a;--src:#222;
---cor:#1d3557;--corb:#8ab4f8;--hold:#40295c;--holdb:#c9a4f5;--fmt:#5a3414;--fmtb:#ffb074}}
+--cor:#1d3557;--corb:#8ab4f8;--hold:#40295c;--holdb:#c9a4f5;--fmt:#5a3414;--fmtb:#ffb074;--ok:#81c784}}
 *{box-sizing:border-box}
 body{margin:0;padding:20px 24px 60px;background:var(--bg);color:var(--fg);
 font:14px/1.5 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif}
@@ -51,7 +51,7 @@ td.err{background:var(--err)}td.warn{background:var(--warn)}td.chg{background:va
 .tag{font-size:10px;font-weight:700;margin-left:6px;padding:0 4px;border-radius:3px;border:1px solid currentColor}
 td.err .tag{color:var(--errb)}td.warn .tag{color:var(--warnb)}
 .legend span{display:inline-block;padding:1px 8px;margin-right:8px;border-radius:3px;font-size:12px}
-.ok{color:#2e7d32;font-weight:700}.bad{color:var(--errb);font-weight:700}
+.ok{color:var(--ok);font-weight:700}.bad{color:var(--errb);font-weight:700}
 code{font-family:ui-monospace,Consolas,monospace;font-size:12px}
 label.f{font-size:13px;margin-right:16px}
 body.only tr.clean{display:none}
@@ -240,7 +240,7 @@ def _provenance_html(pv: dict) -> list[str]:
                  "どちらも元データ側で直すと、この一覧から消えます</div>")
         if pv["fix_requests"]:
             P.append("<div class='wrap'><table><thead><tr><th>種類</th><th>件数</th><th>列</th><th>元の値</th>"
-                     "<th>訂正後</th><th>理由</th><th>根拠</th><th>該当（先頭列の値）</th></tr></thead><tbody>")
+                     "<th>訂正後</th><th>理由</th><th>根拠</th><th>該当（行の名前）</th></tr></thead><tbody>")
             for g in pv["fix_requests"]:
                 keys = ", ".join(g["keys"]) + (" …" if g["keys_truncated"] else "")
                 P.append(f"<tr><td class='{'cor' if g['kind'] == 'correct' else 'hold'}'>{KIND_LABEL[g['kind']]}</td>"
@@ -378,7 +378,7 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
     if not groups and not derives:
         P.append("<p class='meta'>ルールのかかった列はありません</p>")
     else:
-        key_name = uh[0] if uh else ""
+        key_name = " / ".join(uh[:2]) if is_merged(uh) else (uh[0] if uh else "")
         # 表は行ごとのデータを埋め込み、見えている行だけをブラウザで描く（行数・列数が多くてもスクロールが重くならない）。
         # セル = 文字列 | [文字列, 色] | [文字列, 色, 理由の番号, 印の番号]。理由と印は重複が多いので表にまとめる
         titles: dict[str, int] = {}
@@ -404,7 +404,7 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
         data_rows = []
         for n in show:
             r_in, r_out = rows[n - 1], out_rows[n - 1]
-            r = [n, 1 if n in bad_rows else 0, r_in[0] if r_in else ""]
+            r = [n, 1 if n in bad_rows else 0, row_name(uh, r_in)]
             for src, outs in groups:
                 i = iidx[src]
                 raw = r_in[i] if i < len(r_in) else ""

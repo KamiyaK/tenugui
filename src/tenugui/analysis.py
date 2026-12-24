@@ -13,14 +13,14 @@ from pathlib import Path
 from .core import (PRESETS, Config, ConfigError, FieldRule, Issue, _apply_field, _is_reserved, check_header, compile_pattern,
                    config_from_dict, is_case_warn_code, is_ignored_column, is_null,
                    convert_rows, select_case, shape_of, survey as _survey, uniquify)
-from .corrections import KIND_LABEL, Provenance, summarize, unused_entries
+from .corrections import KIND_LABEL, Provenance, is_merged, key_notes, row_name, summarize, unused_entries
 from .units import UnitError, UnitTable, fold_key, normalize_text, parse_quantity
 
 # ---------------------------------------------------------------- 修正のヒント
 HINTS = {
     "C001": "入力CSVに無い列です。列名の綴り・chozu側の列名変更を確認し、field の src / vars を直す",
     "C002": "出力列名が既存列と衝突。out を別名にする",
-    "C101": "数値+単位として読めない。複合表記なら match/parts か extract/sub で数値部分だけ取り出す",
+    "C101": "数値+単位として読めない。1つの値に数値が複数あるなら pattern/parts で分け、使う数値だけ parts に書く",
     "C102": "単位が無い値。default_unit を指定するか、入力側に単位を付ける",
     "C103": "未定義の単位か次元違い。[units.*] / [unit_alias] に追加するか、to を見直す",
     "C104": "strip_units に無い単位。単位を換算するなら to、捨ててよいなら strip_units に足す",
@@ -28,6 +28,7 @@ HINTS = {
     "C131": "変換はできたが形が少数派（単位なし・桁区切り・書き方違いなど）。正しければそのままでよい。"
             "別の書式なら case を足す。警告が不要なら [settings] rare_shape = 0",
     "L501": "設計値の列なら [settings] ignore_columns から外す。補助の列なら field を消す",
+    "L304": "1枚だけなら key = \"仕様書.xlsx / P002\"、全シートのつもりなら key = \"仕様書.xlsx / *\" と書く",
     "L401": "正規表現の繰り返しを入れ子にしない。(\\d+)+ は \\d+ と同じ意味で、ずっと速い",
     "C121": "同義語表に無い値。[synonyms.*] に追加するか on_unknown を見直す（survey の candidates 参照）",
     "C151": "書き方が本来と違うが、case の warn で受けて値は取り出した。元データの書式を直してもらう（値の検査は後段で続けてよい）",
@@ -63,7 +64,8 @@ def _only_case(fr: FieldRule, k: int) -> FieldRule:
     return replace(fr, case_rx=[fr.case_rx[k]], case_labels=[fr.case_labels[k]], alts={}, case_warns=[])
 
 
-def lint(cfg: Config) -> list[dict]:
+def lint(cfg: Config, header: list[str] | None = None) -> list[dict]:
+    """設定の注意点。header（入力の列名）を渡すと、その入力に関係のない注意を出さない。"""
     out: list[dict] = []
     for fr in cfg.fields:
         if fr.out == fr.src and fr.to and fr.unit_out == "strip" and not fr.default_unit:
@@ -103,7 +105,7 @@ def lint(cfg: Config) -> list[dict]:
     for name in cfg.synonyms:
         if name not in used:
             out.append({"code": "L201", "where": f"synonyms.{name}", "message": "どの field からも使われていない同義語表"})
-    return out
+    return out + key_notes(cfg.corrections, header)
 
 
 # ---------------------------------------------------------------- 変更差分・冪等性
@@ -115,7 +117,7 @@ def diff_changes(header: list[str], rows: list[list[str]], out_header: list[str]
     common = [(c, iidx[c], j) for j, c in enumerate(out_header) if c in iidx]
     res = []
     for n, (r_in, r_out) in enumerate(zip(rows, out_rows), start=1):
-        key = r_in[0] if r_in else ""
+        key = row_name(uh, r_in)
         for c, i, j in common:
             before = r_in[i] if i < len(r_in) else ""
             if before != r_out[j]:
@@ -369,7 +371,7 @@ def compare_outputs(h1: list[str], r1: list[list[str]], h2: list[str], r2: list[
             if vx != vy:
                 n += 1
                 if len(sm) < samples:
-                    sm.append({"row": row, "key": x[0] if x else "", "before": vx, "after": vy})
+                    sm.append({"row": row, "key": row_name(h1, x), "before": vx, "after": vy})
         if n:
             cols.append({"column": c, "changed": n, "samples": sm})
     added = [c for c in h2 if c not in i1]
@@ -527,12 +529,11 @@ _DRAFT_VOCAB_MAX = 50       # 値の種類がこれ以下なら、同義語表�
 _DRAFT_MAX_CASES = 8        # 複合表記の case 下書きに載せる形の数
 _DRAFT_TRY_MAX = 500       # 下書きを試すときの値の種類の上限（多い順）
 _DRAFT_TEXT_CASE_MAX = 10   # 複合表記の列に混ざる文字だけの値を、match の case にする上限
-_MERGED_KEYS = (["元ファイル", "シート名"], ["Source file", "Sheet"])   # chozu --merge の先頭2列
 
 
 def _key_columns(uh: list[str]) -> int:
     """先頭から何列がキー（行の名前）か。chozu の結合出力は 元ファイル・シート名 の2列。"""
-    return 2 if uh[:2] in _MERGED_KEYS else 1
+    return 2 if is_merged(uh) else 1
 
 
 def _numbers_in(v: str) -> int:
@@ -1110,13 +1111,13 @@ def _write_outputs(st: _Staged, cfg: Config, config_path: str, input_path: str, 
         write_log(st.path(Path(files["log"])), {"command": command, "input": input_path, "config": config_path or "(設定なし)",
                                  "config_sha": sha, "header_sha": header_sha(uh), "rows": len(out_rows),
                                  "errors": e, "warnings": len(issues) - e, "files": files, "verification": ver,
-                                 "not_idempotent": idem, "lint": lint(cfg), "drift": drift, "issues": idicts,
+                                 "not_idempotent": idem, "lint": lint(cfg, uh), "drift": drift, "issues": idicts,
                                  "groups": groups, "coverage": cover, "provenance": pv})
     report = build_report(version=__version__, command=command, input_path=input_path,
                           config_path=config_path or "(設定なし)", config_sha=sha, header_sha=header_sha(uh),
                           rows=len(out_rows), errors=e, warnings=len(issues) - e, files=files, groups=groups,
                           coverage=cover, issues=idicts, changes=changes, verification=ver,
-                          not_idempotent=idem, lint=lint(cfg), drift=drift, provenance=pv)
+                          not_idempotent=idem, lint=lint(cfg, uh), drift=drift, provenance=pv)
     # 出力CSVの指紋。後段（design_erc）は、CSV がこのレポートの後に書き換えられていないかをこれで確かめる
     report["output_sha256"] = hashlib.sha256(st.path_of(out).read_bytes()).hexdigest()
     write_json(st.path(jsonp), report)

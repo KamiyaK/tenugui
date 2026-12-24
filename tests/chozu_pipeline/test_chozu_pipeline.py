@@ -145,6 +145,58 @@ def test_chozu_ng_report_is_not_mistaken_for_data(tmp_path, capsys):
     assert "C001" in capsys.readouterr().err
 
 
+# ---------------------------------------------------------------- 結合出力（chozu --merge。日本語 / --lang en の見出し）
+MERGE_RULES = """schema_version = 1
+[[field]]
+src = "width"
+number_only = true
+strip_units = ["*"]
+[[field]]
+src = "rating"
+number_only = true
+strip_units = ["*"]
+[[field]]
+src = "test_time"
+to = "min"
+default_unit = "min"
+"""
+MERGE_CORRECTIONS = """schema_version = 1
+[[correct]]
+column = "width"
+value = "35nm"
+to = "36mm"
+reason = "10月の P002 だけの誤記"
+key = "10月/仕様書.xlsx / P002"
+[[hold]]
+column = "width"
+value = "35nm"
+reason = "ほかの月は照会中"
+key = "仕様書.xlsx / *"
+"""
+
+
+@pytest.mark.parametrize("lang", ["ja", "en"])
+def test_merged_output_with_corrections(lang, tmp_path, capsys):
+    """同名ブックのフォルダ名つきの行、読点で並べた数値、TRUE / FALSE、英語の見出しを通す。"""
+    (tmp_path / "m.toml").write_text(MERGE_RULES, encoding="utf-8")
+    (tmp_path / "m.corrections.toml").write_text(MERGE_CORRECTIONS, encoding="utf-8")
+    code = main(["convert", str(HERE / f"chozu_merged_{lang}.csv"), "-c", str(tmp_path / "m.toml"),
+                 "--out-dir", str(tmp_path / "o"), "--format", "json"])
+    j = json.loads(capsys.readouterr().out)
+    h, rows = table(j["files"]["output"])
+    assert code == 0 and h[:2] == {"ja": ["元ファイル", "シート名"], "en": ["Source file", "Sheet"]}[lang]
+    a1, a2, b2 = "10月/仕様書.xlsx / P001", "10月/仕様書.xlsx / P002", "11月/仕様書.xlsx / P002"
+    col = lambda c: [r[h.index(c)] for r in rows]
+    assert [" / ".join(r[:2]) for r in rows] == [a1, a2, b2]
+    assert col("width") == ["10、10、5", "36", "35nm"]           # 1つ目の 10 だけにしない / 訂正 / 保留
+    assert col("rating") == ["1000000", "900", "10/20"]
+    assert col("test_time") == ["TRUE", "FALSE", "30"]           # 1 や 0 にしない
+    assert sorted((i["key"], i["column"], i["code"]) for i in j["issues"]) == [
+        (a1, "test_time", "C101"), (a1, "width", "C101"), (a2, "test_time", "C101"),
+        (b2, "rating", "C101"), (b2, "width", "C141")]
+    assert [(c["kind"], c["key"]) for c in j["provenance"]["cells"]] == [("correct", a2), ("hold", b2)]
+
+
 # ---------------------------------------------------------------- 本物の chozu を動かす
 def _chozu_env() -> dict:
     return {**os.environ, "PYTHONIOENCODING": "utf-8"}
@@ -191,7 +243,7 @@ def test_live_chozu_ng_csv_and_merge_mode(chozu_run, tmp_path, capsys):
     assert code == 0 and j["rows"] == 10
     h, rows = table(j["files"]["output"])
     assert h[:2] == ["元ファイル", "シート名"] and [r[1] for r in rows] == SHEETS
-    assert {i["key"] for i in j["issues"]} == {"pipeline.xlsx"}      # --merge では先頭列がファイル名になる
+    assert {i["key"] for i in j["issues"]} == {'pipeline.xlsx / S 008', 'pipeline.xlsx / S"006'}
 
 
 def test_live_without_ng_marks(chozu_run, tmp_path, capsys):
@@ -202,3 +254,20 @@ def test_live_without_ng_marks(chozu_run, tmp_path, capsys):
     idx = {c: i for i, c in enumerate(h)}
     assert code == 0 and [r[0] for r in rows] == SHEETS
     assert rows[9][idx["width"]] == "" and rows[0][idx["width"]] == "8.5"
+
+
+@pytest.mark.parametrize("lang", ["ja", "en"])
+def test_live_merged_output_matches_frozen_fixture(lang, tmp_path):
+    core = pytest.importorskip("chozu.core")
+    pytest.importorskip("openpyxl")
+    if not hasattr(core, "source_labels"):
+        pytest.skip("同名ブックにフォルダ名を付けない版の chozu（0.26.0 以前）")
+    spec = importlib.util.spec_from_file_location("make_workbook", HERE / "make_workbook.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    books = mod.build_merge_books(tmp_path)
+    r = subprocess.run([sys.executable, "-m", "chozu.cli", "extract", *map(str, books), "PIPE", "--toml",
+                        str(HERE / "chozu_pipeline.toml"), "--merge", "--lang", lang, "--out-dir", str(tmp_path / "o")],
+                       capture_output=True, encoding="utf-8", env=_chozu_env())
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "o" / "output_PIPE_merged.csv").read_bytes() == (HERE / f"chozu_merged_{lang}.csv").read_bytes()

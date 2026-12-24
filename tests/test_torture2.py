@@ -112,7 +112,7 @@ def test_misplaced_commas_are_not_read_as_thousands(field, value):
 def test_number_only_any_does_not_cut_a_number_in_the_middle():
     assert one(ANY, "1.2.3") == ({"k": "K1", "v": "1.2.3"}, ["C101"])      # 1.2 と読んでいた
     assert one(ANY, "5mm 注") == ({"k": "K1", "v": "5"}, [])               # 単位・注記を捨てるのは今までどおり
-    assert one(ANY, "100±5") == ({"k": "K1", "v": "100"}, [])
+    assert one(ANY, "100±5") == ({"k": "K1", "v": "100±5"}, ["C101"])      # 0.19.0 から。以前は黙って 100
 
 
 @pytest.mark.parametrize("value", ["5cm^9999999", "5cm^99999999999999999999", "5cm^-9999999", "5mm^25", "5km^999"])

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import re
 import tomllib
 from collections import Counter
 from dataclasses import dataclass, field
@@ -28,6 +29,38 @@ _TOP_KEYS = {"schema_version", "correct", "hold"}
 KIND_LABEL = {"correct": "訂正", "hold": "保留", "normalize": "表記統一"}
 
 
+# ---------------------------------------------------------------- 行の名前（報告・訂正の key）
+MERGED_KEYS = (["元ファイル", "シート名"], ["Source file", "Sheet"])   # chozu --merge の先頭2列（日本語 / --lang en）
+_SHEET_SEP = re.compile(r"\s+/\s*|\s*/\s+")       # 空白の付いた / 。10月/仕様書.xlsx（フォルダの区切り）と見分ける
+_BOOK_NAME = re.compile(r"\.(?:xls[xmb]?|xlt[xm]|ods)$", re.I)
+
+
+def is_merged(header: list[str]) -> bool:
+    """chozu の結合出力（先頭2列が 元ファイル, シート名）か。"""
+    return header[:2] in MERGED_KEYS
+
+
+def row_name(header: list[str], row: list[str]) -> str:
+    """行の名前。結合出力は「元ファイル / シート名」、それ以外は先頭列の値。"""
+    if is_merged(header) and len(row) > 1:
+        return f"{row[0]} / {row[1]}"
+    return row[0] if row else ""
+
+
+def split_book_key(key: str) -> tuple[str, str | None]:
+    """訂正の key を (元ファイル, シート名) に分ける。シートの指定なし・「/ *」は None（全シート）。
+
+    分けるのは半角の / だけ。シート名に / は使えないので、後ろに / が残るならフォルダの区切り。
+    全角の ／ や ＊ はシート名に使えるので、正規化する前の文字で見る。"""
+    m = None
+    for m in _SHEET_SEP.finditer(key):
+        pass
+    if m is None or "/" in key[m.end():] or not key[m.end():].strip():
+        return normalize_text(key), None
+    sheet = key[m.end():].strip()
+    return normalize_text(key[:m.start()]), None if sheet == "*" else normalize_text(sheet)
+
+
 @dataclass(frozen=True)
 class Entry:
     kind: str                 # "correct" / "hold"
@@ -36,7 +69,7 @@ class Entry:
     value: str                # 元の値（書かれたまま）
     to: str                   # 訂正後（hold では空）
     reason: str
-    keys: tuple[str, ...]     # 先頭列（シート名など）の絞り込み。空 = その列の全行
+    keys: tuple[str, ...]     # 行の名前（シート名、結合出力なら「ファイル / シート」）の絞り込み。空 = その列の全行
     ref: str = ""
 
 
@@ -47,19 +80,32 @@ class Corrections:
     sha: str = ""
     # 列 -> 正規化した値 -> {正規化したキー（"" は全行）: Entry}
     index: dict[str, dict[str, dict[str, Entry]]] = field(default_factory=dict)
+    # 同じものを結合出力用に: 列 -> 値 -> {(元ファイル, シート名 | None=全シート): Entry}
+    books: dict[str, dict[str, dict[tuple[str, str | None], Entry]]] = field(default_factory=dict)
 
     @property
     def columns(self) -> list[str]:
         return list(self.index)
 
-    def lookup(self, column: str, raw: str, key: str) -> Entry | None:
-        """この値に当たる訂正・保留。キーを指定したものが、列全体のものより優先。"""
+    def lookup(self, column: str, raw: str, key: str, book: tuple[str, str] | None = None) -> Entry | None:
+        """この値に当たる訂正・保留。キーを指定したものが、列全体のものより優先。
+
+        book は結合出力の (元ファイル, シート名)。シートまで書いた key が全シートの key より優先。
+        元ファイルに付くフォルダ名（10月/仕様書.xlsx）は実行の組み合わせで変わるので、フォルダなしで書いた key は
+        ファイル名だけで当てる。フォルダ付きで書いた key は、フォルダまで一致したときだけ当てる。"""
         by_val = self.index.get(column)
         if not by_val:
             return None
         by_key = by_val.get(normalize_text(raw))
         if not by_key:
             return None
+        if book is not None:
+            by_book = self.books.get(column, {}).get(normalize_text(raw), {})
+            path, name, sheet = normalize_text(book[0]), normalize_text(book[0].rsplit("/", 1)[-1]), normalize_text(book[1])
+            for k in ((path, sheet), (name, sheet), (path, None), (name, None)):
+                if k in by_book:
+                    return by_book[k]
+            return by_key.get("")
         return by_key.get(normalize_text(key)) or by_key.get("")
 
 
@@ -68,7 +114,7 @@ class Provenance:
     """変換1回ぶんの来歴。convert_rows に渡すと埋まる。"""
     corrected: dict[tuple[int, str], tuple[str, Entry]] = field(default_factory=dict)   # (行, 列) -> (元の値, 訂正)
     held: dict[tuple[int, str], tuple[str, Entry]] = field(default_factory=dict)        # (行, 列) -> (元の値, 保留)
-    keys: dict[int, str] = field(default_factory=dict)                                  # 行 -> 先頭列の値
+    keys: dict[int, str] = field(default_factory=dict)                                  # 行 -> 行の名前
     hits: Counter = field(default_factory=Counter)                                      # Entry.where -> 当たった回数
     syn: Counter = field(default_factory=Counter)             # (同義語表, 正式名, 実際の表記) -> 件数
     syn_cols: dict[str, set] = field(default_factory=dict)    # 同義語表 -> 使った列
@@ -120,7 +166,7 @@ def parse_corrections(raw: dict, is_reserved: Callable[[str], bool] = lambda s: 
             if isinstance(keys, str):
                 keys = [keys]
             if not isinstance(keys, list) or not all(isinstance(x, str) and normalize_text(x) for x in keys):
-                p.append(f"{w}: key は \"A001\" か [\"A001\", \"A002\"] の形で書きます（先頭列の値。省略すると列の全行）")
+                p.append(f"{w}: key は \"A001\" か [\"A001\", \"A002\"] の形で書きます（先頭列の値。結合出力なら \"仕様書.xlsx / P002\"。省略すると列の全行）")
                 ok = False
             if "ref" in d and not isinstance(d["ref"], str):
                 p.append(f"{w}: ref は文字列で書きます（根拠・照会先）")
@@ -146,8 +192,14 @@ def parse_corrections(raw: dict, is_reserved: Callable[[str], bool] = lambda s: 
                     scope = f"key = {k!r}" if nk else "列の全行"
                     p.append(f"{w}: {e.column} の {e.value!r}（{scope}）は {slot[nk].where} にもあります"
                              "（同じ値への訂正・保留は1つだけ）")
-                else:
-                    slot[nk] = e
+                    continue
+                slot[nk] = e
+                if nk:
+                    bk = split_book_key(k)
+                    other = cor.books.setdefault(e.column, {}).setdefault(normalize_text(e.value), {}).setdefault(bk, e)
+                    if other is not e and _BOOK_NAME.search(bk[0]):
+                        p.append(f"{w}: {e.column} の {e.value!r}（key = {k!r}）は {other.where} と同じ範囲です"
+                                 "（同じ値への訂正・保留は1つだけ）")
             cor.entries.append(e)
     # 訂正後の値が、別の訂正・保留の対象になっていないか（再実行で値が変わるのを防ぐ）
     for e in cor.entries:
@@ -212,6 +264,28 @@ def fix_requests(prov: Provenance, max_keys: int = 20) -> list[dict]:
     return sorted(by.values(), key=lambda d: (d["kind"] != "hold", -d["count"], d["column"], d["value"]))
 
 
+def _scope(e: Entry) -> str:
+    """当たらなかったときの説明に付ける範囲。key 付きなら、key の書き方が違うだけのこともある。"""
+    return f"、key = {', '.join(map(repr, e.keys))} の行には" if e.keys else ""
+
+
+def key_notes(cor: Corrections | None, header: list[str] | None = None) -> list[dict]:
+    """L304: ファイル名だけの key。結合出力ではそのブックの全シートに当たる。
+    header を渡すと、結合出力でない入力では何も言わない。"""
+    if cor is None or (header is not None and not is_merged(header)):
+        return []
+    res = []
+    for e in cor.entries:
+        for k in e.keys:
+            name, sheet = split_book_key(k)
+            if sheet is None and _BOOK_NAME.search(name) and _BOOK_NAME.search(normalize_text(k)):
+                res.append({"code": "L304", "where": e.where,
+                            "message": f"key = {k!r} は、結合出力ではこのファイルの全シートに当たります。"
+                                       f"1枚だけなら {k.strip() + ' / P002'!r} のようにシート名まで、"
+                                       f"全シートのつもりなら {k.strip() + ' / *'!r} と書いてください"})
+    return res
+
+
 def unused_entries(cor: Corrections | None, prov: Provenance, header: list[str] | None = None) -> list[dict]:
     """一度も当たらなかった訂正・保留。元データが直った（＝消してよい）か、列名・値の書き間違い。"""
     if cor is None:
@@ -225,7 +299,7 @@ def unused_entries(cor: Corrections | None, prov: Provenance, header: list[str] 
                     "column": e.column, "value": e.value, "to": e.to, "key": list(e.keys), "reason": e.reason,
                     "column_missing": missing,
                     "message": (f"列 {e.column!r} が入力にありません{_near(e.column, header or [])}" if missing else
-                                f"{e.column} に {e.value!r} はもうありません。元データが直ったなら、この{KIND_LABEL[e.kind]}は消せます")})
+                                f"{e.column} に {e.value!r} は{_scope(e)}もうありません。元データが直ったなら、この{KIND_LABEL[e.kind]}は消せます")})
     return res
 
 

@@ -30,7 +30,7 @@
 `[unit_alias]` `"ミリ" = "mm"`
 `[synonyms.<名>]` `正規名 = [ゆれ...]`（突合は NFKC・大小無視・空白と `-_・` を除去）
 
-`[[field]]`（通常）`number_only`+`strip_units`(number_only=true のとき strip_units=[捨ててよい単位...] 必須。先頭の数値だけ取り、strip_units にある単位は換算せず捨てる。単位なしの値は通す。それ以外の単位は C104。`["*"]` は何でも捨てる。`to` `default_unit` `unit_out` `unit_label` とは併用不可) `src` `out`(=src: 置換 / ≠src: 元列の直後に追加) `drop_src` `required` `sub`=[[regex,repl],...] `synonyms` `on_unknown`(warn|keep|error) `extract`(group 1 を採用) `to` `default_unit` `unit_out`(strip|add) `unit_label` `decimals` `trim`
+`[[field]]`（通常）`number_only`+`strip_units`(number_only=true のとき strip_units=[捨ててよい単位...] 必須。先頭の数値だけ取り、strip_units にある単位は換算せず捨てる。単位なしの値は通す。それ以外の単位は C104。`["*"]` は何でも捨てるが、後ろに別の数字が続く値は C101。`to` `default_unit` `unit_out` `unit_label` とは併用不可) `src` `out`(=src: 置換 / ≠src: 元列の直後に追加) `drop_src` `required` `sub`=[[regex,repl],...] `synonyms` `on_unknown`(warn|keep|error) `extract`(group 1 を採用) `to` `default_unit` `unit_out`(strip|add) `unit_label` `decimals` `trim`
 `[[field]]`（preset分解）`src` `preset`(tolerance|range) `parts`={ 部品名 = { out, to, default_unit, ...通常キー } } `drop_src`
 - tolerance: 部品 `nom` `tol` `hi` `lo`。形: `100±5V` `100V±5V` `100V±5` `100+5/-3V` `φ13±0.2` `100V`（許容差なし→tol は空）。先頭の `φΦØ` は無視
 - range: 部品 `lo` `hi`。形: `11.5~13.5A` `5A~10A` `500mA~1.2A`（`～`はNFKCで`~`になる。`-`区切りは負数と区別できないため非対応）
@@ -113,13 +113,23 @@
   value = "35nm"                # 元の値。完全一致（全角半角・前後の空白の違いは無視）
   to = "35mm"                   # 訂正後。この値を通常のルールにかける
   reason = "外径が nm になることはない"   # 必須
-  key = ["P002"]                # 任意: 先頭列（シート名）で絞る。省略 = 列の全行。key 付きが key なしより優先
+  key = ["P002"]                # 任意: 行の名前で絞る（下の「key の書き方」）。省略 = 列の全行。key 付きが key なしより優先
   ref = "照会先・図面番号"        # 任意
   [[hold]]
   column = "test_volt"
   value = "100/200V"
   reason = "併記か範囲か決められない"     # 必須
   ```
+- **key の書き方**: 行の名前。報告（`issues[].key`）・修正依頼リスト・HTML の行の名前と同じ文字列なので、そこから写せる
+  - ふつうの出力: 先頭列の値（シート名）`"P002"`
+  - chozu の結合出力（`--merge`。先頭2列が `元ファイル`,`シート名` か `Source file`,`Sheet`）:
+    | key | 当たる範囲 |
+    |---|---|
+    | `"仕様書.xlsx / P002"` | そのシートだけ（最優先） |
+    | `"仕様書.xlsx / *"` | そのファイルの全シート |
+    | `"仕様書.xlsx"` | 同上（古い書き方。`L304` で知らせる） |
+    | `"10月/仕様書.xlsx / P002"` | フォルダまで一致したときだけ |
+  - `/` の前後の空白がシートの区切り、空白なしの `/` がフォルダの区切り。chozu は同じ名前のファイルが同じ実行にあるときだけフォルダ名を付けるので、フォルダなしで書いた key はファイル名だけで当たる
 - 設定エラーになるもの: `reason` なし / `value` と `to` が同じ / 同じ（列・値・key）が2つ / 訂正後の値が別の訂正・保留の対象 / 抽出NG印を対象にした / 未知のキー
 - `[[correct]]`: 入力のその列の値を置き換えてからルールにかける。ルールのない列にも効く（変換前後チェックは訂正を意図した変更として扱う）。`changes[].kind = "correct"`
 - `[[hold]]`: その列のルールをかけない。元の列は元の値のまま、別名の出力列（`out` ≠ `src`）と、その値を使う派生は空。`C141`(W) を1件報告。派生側は二重に報告しない
@@ -180,6 +190,7 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 | C003 | W | lock と列構成が違う（増/減） | 意図した変更なら `tenugui lock` で再記録 |
 | L301 | W | 当たらなかった訂正 | 元データが直ったなら `[[correct]]` を消す。違うなら column / value の綴りを確認 |
 | L302 | W | 当たらなかった保留 | 同上 |
+| L304 | W | key がファイル名だけで、結合出力ではそのファイルの全シートに当たる | 1枚だけなら `"仕様書.xlsx / P002"`、全シートなら `"仕様書.xlsx / *"` |
 | L303 | W(check) | 訂正・保留の列が入力に無い | column を直す |
 
 ## 5. CLI と JSON（`--format json` は stdout に1行のJSON）
@@ -230,13 +241,13 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 
 ## 7. 落とし穴
 - **入力CSVの読み方**: ヘッダより前の `# ` で始まる行だけがコメント（chozu の NG 一覧の1行目）。ヘッダより後ろは `#004` のような値もデータ。改行だけの行は飛ばすが `,,,` は残す。ヘッダより列の多い行に値があれば止まる（終了コード 2）。重複した列名には `#2`, `#3` が付く（chozu の `missing_info0` / `missing_info1` は節ごとに同名で出るので、2つ目以降は `missing_info0#2` …）
-- **chozu の `--merge` 出力**は先頭列が `元ファイル`、2列目が `シート名`。tenugui の報告の `key` と訂正ファイルの `key` は先頭列なので、ファイル名になる
+- **chozu の `--merge` 出力**は先頭列が `元ファイル`、2列目が `シート名`。tenugui の報告の `key` と訂正ファイルの `key` は `仕様書.xlsx / P002` の形になる（2d「key の書き方」）
 - **値 `NG` / `NG1` / `NG2` は抽出NG印として触らずに通す**（`[settings] reserved`）。帳票に本当に「NG」と書いてある値も同じ扱いになる
 - **数値の上限**: 10 の ±40 乗、有効数字 28 桁、値の長さ 2000 文字。超えるものは C101（読めない値として元のまま残す）。`1E1250` のような読み違いを通さないため
 - **設定ファイルの文字コード**: ルールTOML・訂正ファイルは UTF-8（BOM 付きも可）。Shift_JIS・UTF-16 は設定エラー。`encoding_in` / `encoding_out` に無い文字コード名を書くと設定エラー（check で分かる）
 - **lock が壊れている**（手で編集した、途中で切れた）と check / convert は終了コード 2。`tenugui lock IN -c R` で作り直す
 - **設定エラーになる書き方（0.13.1）**: `sub` の置換後に無いグループ（`'\1'`）/ `reserved` に空文字へ一致する正規表現（`''`、`'.*'`、`'x?'`。全部の値が NG 印扱いになる）/ 派生の `after` に自分の列名 / `[[correct]]` の `to` が抽出NG印の形
-- **`number_only` + `strip_units = ["*"]`** は数値の後ろを何でも捨てる: `10-20` → 10、`1/2` → 1、`100±5` → 100、`12:30` → 12。範囲・分数・時刻が混ざる列には使わない（`["mm"]` のように単位を並べると、それ以外は C104 になる）
+- **`number_only` + `strip_units = ["*"]`** は数値の後ろの単位・注記を何でも捨てる（`20%` → 20、`4(二重)` → 4、`1.25mm2` → 1.25）。**後ろに別の数字が続く値は C101**: `10、10、5`、`10/20`、`100±5`、`10x20`、`12:30`、`5①`（1つ目だけ取って残りを黙って落とさない）。一部の数値だけ使うなら `pattern = "#、#、#"` と `parts = { n1 = "a", n3 = "c" }` のように、使うものだけ parts に書く。個数の違う値は C111 になる
 - **preset = "range" は大小を見ない**: `10~5A` は lo=10, hi=5 のまま出る。逆転の検出は後段のチェッカーで行う
 - **同義語の突合は `-` を無視する**: 同義語表に `"5"` があると `-5` も `5` になる。数値の列に synonyms を使わない
 - **pattern**: 数値を隣り合わせて書けない（`##`、`{a}{b}` は設定エラー）。数値の間に空白を書いたら（`# #`）、値にも空白が必要。pattern は 300 文字まで

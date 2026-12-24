@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable
 
-from .corrections import Corrections, Provenance, corrections_path, parse_corrections, read_corrections
+from .corrections import Corrections, Provenance, corrections_path, is_merged, parse_corrections, read_corrections, row_name
 from .expr import Expr, ExprError, compile_expr
 from .units import (UnitError, UnitTable, fold_key, format_decimal, squash_ws,
                     normalize_text, parse_number, parse_quantity)
@@ -1136,7 +1136,7 @@ def _apply_field(cfg: Config, fr: FieldRule, raw: str, nums: dict, rowctx: tuple
         nums[fr.out] = (None, None)
         try:
             if "*" in fr.strip_units:
-                num = parse_number(text)
+                num = parse_number(text, cfg.units)
             else:
                 num, unit = parse_quantity(text, cfg.units)
                 if unit is not None and unit not in fr.strip_units:
@@ -1321,17 +1321,19 @@ def convert_rows(cfg: Config, header: list[str], rows: Iterable[list[str]],
     seen_raw: dict[str, list[tuple[int, str, str]]] = {c: [] for c in watch if c in idx}
     cor = cfg.corrections
     cor_cols = [c for c in cor.columns if c in idx] if cor else []
+    merged = is_merged(uh)
     for n, row in enumerate(rows, start=1):
         row = list(row) + [""] * (len(uh) - len(row))
         nums: dict[str, tuple[Decimal | None, str | None]] = {}
-        key = row[0] if row else ""
+        key = row_name(uh, row)
+        book = (row[0], row[1]) if merged else None
         held: set[str] = set()
         # 訂正・保留はルールより前。訂正は値を置き換えてからルールにかけ、保留はその列のルールをかけない
         for c in cor_cols:
             raw = row[idx[c]]
             if not raw.strip() or _is_reserved(cfg, raw):
                 continue
-            e = cor.lookup(c, raw, key)
+            e = cor.lookup(c, raw, key, book)
             if e is None:
                 continue
             if prov is not None:
@@ -1349,8 +1351,8 @@ def convert_rows(cfg: Config, header: list[str], rows: Iterable[list[str]],
                 issues.append(Issue(n, key, c, "C141", "W", f"保留のため変換していません（理由: {e.reason}）", raw))
         vals = {h: row[i] for h, i in idx.items()}
         for c in seen_raw:
-            seen_raw[c].append((n, row[0] if row else "", row[idx[c]]))
-        ctx = (n, vals.get(uh[0], "") if uh else "")
+            seen_raw[c].append((n, row_name(uh, row), row[idx[c]]))
+        ctx = (n, row_name(uh, row))
         for fr in cfg.fields:
             if fr.src not in vals:
                 continue
