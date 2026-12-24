@@ -42,6 +42,8 @@
 | A-004 | ⚠ ステンレス | 40 | ⚠ 約1200mm | 100 | 5 |
 | A-005 | SUS316 | NG1 | 900 | 100 | |
 
+(入力にある「備考」の列は、変わらないので表では省いています。)
+
 ⚠ は、推測で直さずに元の値を残し、理由をつけて報告した値です。CSV に ⚠ は入りません。
 `NG1` は、[chozu](https://github.com/KamiyaK/chozu) が「読み取れなかった」と付けた印なので、そのまま通します。
 
@@ -177,6 +179,7 @@ tenugui convert examples/quickstart_input.csv -c examples/quickstart.toml
       1 件  C101 長さ  形 約#mm  例 ['約1200mm']
 値が変わったセル 8 件
 変換前後チェック: OK（違反 0 / 欠落 0）
+レポート → examples/tenugui_out/quickstart_input_tenugui.html（機械用: quickstart_input_tenugui.json）
 ```
 
 フォルダを渡すと、中の CSV をまとめて変換します(`tenugui convert フォルダ -c rules.toml`)。
@@ -250,7 +253,8 @@ AI に頼むときは、CSV のサンプルと一緒に「先に `tenugui agent-
 ## FAQ
 
 **Q. chozu が無くても使える?**
-使えます。1行目が見出しの CSV なら、どこで作ったものでも構いません。1列目は、報告で「どの行か」を示す名前として使います。
+使えます。1行目が見出しの CSV なら、どこで作ったものでも構いません。1列目は、報告で「どの行か」を示す名前として使います
+(chozu の `--merge` で複数のブックをまとめた CSV では、`仕様書.xlsx / P002` のように「ファイル / シート」になります)。
 
 **Q. AIは使っていないの?**
 tenugui の動作には使っていません。変換は完全にルールベースです。下書きや修正案は、文字列の形や似ている度合いからの
