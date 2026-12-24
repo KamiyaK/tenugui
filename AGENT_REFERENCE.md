@@ -1,6 +1,7 @@
 # Tenugui AGENT_REFERENCE（agent向け・機械向けの仕様）
 
 動機や比喩は書かない。人向けは README.md。バージョン 0.19.0 / schema_version = 1。
+このファイルはパッケージに入っている。`tenugui agent-guide` が、入っている版と同じものを出す（`--toc` 章の一覧、`--section 2d` 1章だけ）。リポジトリの main より、こちらを使う。
 
 ## 0. 不変条件
 - I1 決定的: 同じ入力・同じ設定なら同じ出力。乱数・時刻・ネットワークを使わない
@@ -198,8 +199,8 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 終了コード: 0 OK / 1 `--fail-on` 基準に該当 / 2 設定・使い方のエラー（JSON時も `{"schema":"tenugui.error/1","ok":false,"config_errors":[{where,message}]}` を stdout に出す）
 - `tenugui check -c R [IN] [--idempotent] [--format json] [--fail-on error|warn|none(既定error)]` → `{schema:"tenugui.check/1", ok, fields, derives, input_problems[], lint[], duplicate_columns[], header_drift, not_idempotent[]}`
 - `tenugui convert IN -c R [-o OUT] [--out-dir D] [--timestamp] [--detail-files [--no-diff]] [--plain-html] [--verify] [--max-issues N] [--format json] [--fail-on ...(既定none)]` → OUT.csv / OUT.html / OUT.json（`--detail-files` で OUT_conv.csv(row,key,column,code,severity,message,raw,out), OUT_diff.csv(row,key,column,before,after), OUT.log）。JSON: `{schema:"tenugui.convert/1", ok, rows, counts:{error,warning}, files{output,html,json}, issues[{row,key,column,out,code,severity,message,raw,hint}], issues_truncated, changed_cells, not_idempotent[], lint[], header:{sha,duplicates,drift}}`
-- `tenugui try -c R --field 列 値 [--set 列=値 ...]` → CSVなしで1行試す。`{schema:"tenugui.try/1", ok, outputs{}, issues[], trace{出力列:[{stage,value}]}, skipped_fields[], skipped_derives[]}`。stage: null / case / normalize / sub / synonyms / extract / number_only / quantity / format / reserved
-- `tenugui survey IN -k 列 [-k 列...] [-c R] --format json` → `{columns:[{column,distinct,top_values[{value,count}],units{},unparsable,candidates[{canonical,variants[],kind:exact|similar,count}],composite_examples[]}]}`
+- `tenugui try -c R --field 列 値 [--set 列=値 ...] [--format json] [--fail-on ...(既定none)]` → CSVなしで1行試す。`{schema:"tenugui.try/1", ok, outputs{}, issues[], trace{出力列:[{stage,value}]}, skipped_fields[], skipped_derives[]}`。stage: null / case / normalize / sub / synonyms / extract / number_only / quantity / format / reserved
+- `tenugui survey IN -k 列 [-k 列...] [-c R] [--top N(値の一覧の上限。既定30)] --format json` → `{columns:[{column,distinct,top_values[{value,count}],units{},unparsable,candidates[{canonical,variants[],kind:exact|similar,count}],composite_examples[]}]}`
 - `tenugui verify IN OUT_CSV -c R [--format json] [--fail-on ...(既定error)]`
 - `tenugui draft IN [-c R] [-o draft.toml(既定 tenugui_out/draft.toml)] [--stdout]` → 実態から作る下書き。列ごとに 数量（値の5割以上が数値＋既知の単位。最頻の単位に `to`）→ 複合表記（2つ以上の数値・±×～~ を含む値が2割以上。preset tolerance/tolerance_range/range か、形ごとの `[[field.case]]`）→ 表記ゆれ（`[synonyms.<列名>]`。exact と similar の両方。英数字だけ違う値 SUS304/SUS304L は束ねない。値が50種類以下なら全値を表に載せ `on_unknown="warn"`、多ければ `"keep"`）の順に1つ作る。作った下書きは今のデータで変換してみて `# 試行:` にエラー・警告の件数を書く。冒頭の `#   列: ルール|要確認|ルールなし — 理由` が全列の一覧（空と抽出NG印だけの列を除く）。`要確認` は similar を束ねた・数値の出力列名を位置で付けた（`<列>_n1`、数値の個数が違う形は `<列>_<k>値_n1`。単位で区別できれば `<列>_<単位>`）・そろえられない単位がある・試行で問題が出た のどれか。chozu の結合出力（先頭が 元ファイル, シート名）は2列ともキーとして扱う。`[settings] ignore_columns` に当たる列（既定は chozu の補助列 `missing_info\d*`、重複で `#2` が付いたものも）は対象外。**下書きは必ず `check` と `try` で検証してから使う**
 - `tenugui survey IN [--all] --format json`（`-k` なし）→ 全列の概況 `{schema:"tenugui.survey_overview/1", rows, columns:[{column, filled, ng, distinct, shape_count, shapes[{shape,count,distinct,examples[]}]}]}`。既定は数値を含み形が2種類以上の列だけ。`-k 列` の結果にも `shapes[]` が入る
@@ -209,8 +210,10 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - `tenugui test -c R --format json` → `{schema:"tenugui.test/1", total, failed, ok, failures:[{name, in, diffs:[{column, expected, actual}]}]}`。終了コード 0/1。check の JSON にも `tests` が入る
 - `tenugui try ... --as-test [--name 名前]` → 今の結果を `[[test]]` のTOMLとして出力（貼る前に値が正しいか確認する）
 - `tenugui impact IN -c 新R --base 旧R --format json [--fail-on error]` → `{schema:"tenugui.impact/1", same, rows_before, rows_after, columns_added[], columns_removed[], changed_cells, columns:[{column, changed, samples[{row,key,before,after}]}], issues_before{error,warning}, issues_after, issue_changes[{column,out,code,before,after}]}`。`--fail-on error` は違いがあれば終了コード1
-- `tenugui compare 旧OUT.csv 新OUT.csv --format json` → 同じ形（issues_* なし）。行は行番号で突き合わせる
-- `tenugui --version`（`-V`）→ `tenugui 0.10.0`
+- `tenugui compare 旧OUT.csv 新OUT.csv [--encoding E(既定utf-8-sig)] --format json [--fail-on error]` → 同じ形（issues_* なし）。行は行番号で突き合わせる
+- `tenugui agent-guide [--toc] [--section N] [--path]` → この文書（入っている版のもの）。無い章は終了コード 2
+- `tenugui ui` → 人向けの画面。agent は使わない
+- `tenugui --version`（`-V`）→ `tenugui X.Y.Z`
 - `tenugui schema [--format json]` → `{schema:"tenugui.schema/1", version, schema_version, toml:{settings, units, unit_alias, synonyms, field:{forms:{plain,split,case}, value_keys, part_only_keys, order}, derive, test}, presets{名前:{parts[]}}, preset_examples, codes{コード:{severity, meaning, hint}}, notes[]}`。各キーは `{type, desc, default?, required?, requires?, conflicts?}`
 - `tenugui convert フォルダ|IN1 IN2 ... -c R --format json` → `{schema:"tenugui.batch/1", ok, totals:{files, failed, rows, error, warning}, results:[convert と同じ辞書...]}`。フォルダは中の `*.csv`（サブフォルダは見ない）。列が足りないファイルは `results[].input_problems` に入り、残りは続行。終了コードは最も悪いもの。`-o` は使えない。同じ出力名になる入力（別フォルダの同名 + `--out-dir`）は、2つ目から `<名>_tenugui_2.csv` … に書く（`results[].files` が実際の名前）。フォルダの中にある前回の出力（`<名>_tenugui.csv` と `_fix` `_conv` `_diff`。隣に同名の JSON レポートがあるもの）は入力にせず、`skipped_outputs[]` に入れる。名前で指定したファイルは必ず入力にする
 - `tenugui glossary -c R [IN] [--format text|json|csv]` → 用語対応表（同義語表を「正式名 ← 別名」にしたもの。配布用）。`{schema:"tenugui.glossary/1", rows, terms:[{set, canonical, variants[], columns[], count?, unified?, used?[{value,count}]}]}`。IN を渡すと、実際に使われた件数（count = 全体、unified = 正式名と違う表記の件数）が付く

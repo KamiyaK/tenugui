@@ -17,6 +17,7 @@ tenugui ui                                        # 簡易UI
 tenugui convert in.csv -c rules.toml              # in.csv のあるフォルダの tenugui_out/ に 結果CSV・HTMLレポート・JSONレポート
 tenugui verify  in.csv out.csv -c rules.toml      # 変換前後の突き合わせ検証
 tenugui schema                                    # 設定の書き方（キー・型・preset・報告コード）
+tenugui agent-guide                               # AI（agent）向けの仕様書。入っている版と同じものが出る
 tenugui glossary -c rules.toml [in.csv]           # 用語対応表（正式名 ← 別名）。CSVを渡すと使われた件数つき
 ```
 

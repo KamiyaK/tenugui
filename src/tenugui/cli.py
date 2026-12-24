@@ -645,6 +645,17 @@ def cmd_ui(args) -> int:
     return ui_main()
 
 
+def cmd_agent_guide(args) -> int:
+    from . import guide
+    if args.path:
+        print(guide.path())
+    elif args.toc:
+        print("\n".join(title for _, title in guide.toc()))
+    else:
+        print((guide.section(args.section) if args.section else guide.text()).rstrip("\n"))
+    return 0
+
+
 # ---------------------------------------------------------------- main
 def _fmt(p: argparse.ArgumentParser, fail_default: str) -> None:
     p.add_argument("--format", choices=["text", "json"], default="text", help="json は agent 向け（1行のJSON）")
@@ -780,6 +791,12 @@ def main(argv: list[str] | None = None) -> int:
     lk.add_argument("-c", "--config", required=True)
     _cor(lk)
     lk.set_defaults(fn=cmd_lock)
+
+    ag = sub.add_parser("agent-guide", help="agent 向けの仕様書（入っている版のもの）を出す")
+    ag.add_argument("--toc", action="store_true", help="章の一覧だけを出す")
+    ag.add_argument("--section", metavar="N", help="N 章だけを出す（2、2d のように書く）")
+    ag.add_argument("--path", action="store_true", help="ファイルの場所を出す")
+    ag.set_defaults(fn=cmd_agent_guide)
 
     u = sub.add_parser("ui", help="簡易UIを開く")
     u.set_defaults(fn=cmd_ui)

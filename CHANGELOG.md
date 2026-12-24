@@ -9,6 +9,14 @@
 
 ## [Unreleased]
 
+### 追加
+- `tenugui agent-guide`: agent 向けの仕様書（AGENT_REFERENCE）をパッケージに入れ、入っている版と同じものを表示する。
+  `--toc` で章の一覧、`--section 2d` で1章だけ（`chozu agent-guide` と同じ使い方）
+
+### ドキュメント
+- AGENT_REFERENCE に抜けていたオプションを足した（`survey --top`、`compare --encoding`、`try --format` など）。
+  コマンドのオプション・報告コード・設定のキーが実装とずれていないかを、テストで確かめるようにした
+
 ## [0.19.0] - 2026-12-24
 
 `pip install tenugui` で入る最初の版。
