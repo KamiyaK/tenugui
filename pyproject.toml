@@ -1,13 +1,36 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]   # license = "MIT"（SPDX の書き方）のため
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "tenugui"
-version = "0.18.0"
+version = "0.19.0"          # src/tenugui/__init__.py の __version__ と揃える
 description = "chozu出力CSVを TOML ルールで変換する（表記ゆれ・単位・計算）"
-requires-python = ">=3.11"
+readme = "README.md"
+requires-python = ">=3.11"  # tomllib（標準ライブラリ）のため
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kamiya" }]
+keywords = ["csv", "data-cleaning", "normalization", "unit-conversion", "japanese", "manufacturing", "chozu"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.13",
+  "Intended Audience :: Manufacturing",
+  "Topic :: Office/Business",
+  "Natural Language :: Japanese",
+  "Environment :: Console",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+]
+# 書くのは CI で確かめている版・OS だけ（.github/workflows/test.yml と揃える）
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/KamiyaK/tenugui"
+Documentation = "https://github.com/KamiyaK/tenugui/blob/main/AGENT_REFERENCE.md"
+Changelog = "https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md"
+Issues = "https://github.com/KamiyaK/tenugui/issues"
 
 [project.scripts]
 tenugui = "tenugui.cli:main"
