@@ -63,6 +63,15 @@
 
 上の表と同じ架空の部品表を、画面で変換してみます。
 
+慣れた人なら5分ほどです。Python を入れるところから始める場合は、もう少しかかります。
+
+**0. Python を入れる**(入っている人は飛ばす)
+
+Windows では、[python.org のダウンロードページ](https://www.python.org/downloads/)か Microsoft Store から
+**Python install manager** を入れます。次に、スタートメニューで「ターミナル」(または PowerShell)を開き、
+`py --version` と打って Enter を押します。`Python 3.11` 以上の番号が出れば準備完了です。
+以下のコマンドも、この画面に1行ずつ打ちます。
+
 **1. インストールとサンプルの取得**(Python 3.11 以上)
 
 ```bash
@@ -77,6 +86,9 @@ Git が無い場合は、GitHub の「Code → Download ZIP」で取得して展
 ```bash
 tenugui ui
 ```
+
+> `pip` や `tenugui` が「見つからない」「認識されません」と言われたら、前に `py -m` を付けます
+> (`py -m pip install tenugui`、`py -m tenugui ui`)。ほかのコマンドも同じです。Mac や Linux では `python3 -m` です。
 
 **3. 画面で操作**
 
@@ -103,6 +115,8 @@ tenugui ui
     <td align="center"><sub>HTML レポート ― 赤と黄が、確認の要る値</sub></td>
   </tr>
 </table>
+
+<sub>写真は Linux で撮ったものです。Windows では、ボタンなどの見た目が少し違います。</sub>
 
 > `No module named 'tkinter'` と出るときは、Python に tkinter が入っていません。
 > Windows は python.org のインストーラー(「tcl/tk and IDLE」にチェック)、
@@ -221,7 +235,8 @@ tenugui convert out/output_SPEC_merged.csv -c rules.toml
 3. **検証して、変換する** — `tenugui check` → `tenugui convert`。残った問題は `tenugui suggest` で直し方の案を見ます
 
 AI に頼むときは、CSV のサンプルと一緒に「先に `tenugui agent-guide` を読んで、`check` と `convert` で
-確かめてからルールを出して」と伝えてください。変換そのものは決定的なままで、AI が手伝うのはルール作りだけです。
+確かめてからルールを出して」と伝えてください。データだけでは決められないこと(「ステンレス」は SUS304 と同じか、など)は、
+選択肢つきの質問にして返すよう、その説明書に書いてあります。変換そのものは決定的なままで、AI が手伝うのはルール作りだけです。
 
 ## 黙って通さない仕組み
 
