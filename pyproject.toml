@@ -28,7 +28,7 @@ dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/KamiyaK/tenugui"
-Documentation = "https://github.com/KamiyaK/tenugui/blob/main/AGENT_REFERENCE.md"
+Documentation = "https://github.com/KamiyaK/tenugui/blob/main/docs/USER_GUIDE.md"
 Changelog = "https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md"
 Issues = "https://github.com/KamiyaK/tenugui/issues"
 

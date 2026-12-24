@@ -1,330 +1,282 @@
-# Tenugui
+<div align="center">
 
-chozuの出力CSVを、TOMLルールで変換する。標準ライブラリのみ（Python 3.11+）。
-手水(chozu)で手を洗ったあとに拭く → 手拭い(tenugui)。
+# tenugui
 
-```
-pip install tenugui                               # 版を指定するなら tenugui==0.19.0
-tenugui --version
-```
+**表記ゆれと単位がばらばらなCSVを、そのまま集計や検査に使えるCSVに。**
 
-```
-tenugui survey  in.csv -c rules.toml -k 列名      # ルールを書く前に値の実態を数える
-tenugui check   -c rules.toml [in.csv]            # 設定の検証（CSVを渡すと列の存在・ヘッダ変化も確認）
-tenugui draft   in.csv -o draft.toml              # 実態からルールの下書きを作る（冒頭に全列の結果。要確認の行は必ず見直す）
-tenugui try     -c rules.toml --field 列 値        # CSVなしで1つの値を試す
-tenugui ui                                        # 簡易UI
-tenugui convert in.csv -c rules.toml              # in.csv のあるフォルダの tenugui_out/ に 結果CSV・HTMLレポート・JSONレポート
-tenugui verify  in.csv out.csv -c rules.toml      # 変換前後の突き合わせ検証
-tenugui schema                                    # 設定の書き方（キー・型・preset・報告コード）
-tenugui agent-guide                               # AI（agent）向けの仕様書。入っている版と同じものが出る
-tenugui glossary -c rules.toml [in.csv]           # 用語対応表（正式名 ← 別名）。CSVを渡すと使われた件数つき
-```
+*Rule-based normalization of spellings and units in CSV, for data extracted from Excel forms.*
 
-## 処理順（1つの [[field]]）
-空/NG印はそのまま通す → NFKC正規化(全角→半角, ㎜→mm) → `sub` 正規表現置換 →
-`synonyms` 同義語表 → `extract` 数値部分の抽出 → `to` 単位換算 → `decimals`/`unit_out`
+[![PyPI](https://img.shields.io/pypi/v/tenugui)](https://pypi.org/project/tenugui/)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-green)](https://github.com/KamiyaK/tenugui/blob/main/LICENSE)
+[![test](https://github.com/KamiyaK/tenugui/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/KamiyaK/tenugui/actions/workflows/test.yml)
+[![Status](https://img.shields.io/badge/status-alpha-orange)](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md)
 
-## 主なキー
-| 場所 | キー | 意味 |
+[まず触ってみる](#まず触ってみる5分) ·
+[コマンドで使う](#コマンドで使う) ·
+[できること](#できること) ·
+[ユーザーガイド](https://github.com/KamiyaK/tenugui/blob/main/docs/USER_GUIDE.md) ·
+[FAQ](#faq)
+
+</div>
+
+---
+
+こういう表が、
+
+| 品番 | 材質 | 外径 | 長さ | 定格電圧 |
+|---|---|---|---|---|
+| A-001 | SUS304 | 40mm | 1.2m | 100±5V |
+| A-002 | sus304 | ４０ｍｍ | 1200 | 100V±5V |
+| A-003 | SUS-304 | 4cm | 1200mm | 200V |
+| A-004 | ステンレス | 40 | 約1200mm | 100±5V |
+| A-005 | SUS316 | NG1 | 900mm | 0.1kV |
+
+こうなります。
+
+| 品番 | 材質 | 外径 | 長さ | 電圧 | 電圧_許容差 |
+|---|---|---|---|---|---|
+| A-001 | SUS304 | 40 | 1200 | 100 | 5 |
+| A-002 | SUS304 | 40 | 1200 | 100 | 5 |
+| A-003 | SUS304 | 40 | 1200 | 200 | |
+| A-004 | ⚠ ステンレス | 40 | ⚠ 約1200mm | 100 | 5 |
+| A-005 | SUS316 | NG1 | 900 | 100 | |
+
+⚠ は、推測で直さずに元の値を残し、理由をつけて報告した値です。CSV に ⚠ は入りません。
+`NG1` は、[chozu](https://github.com/KamiyaK/chozu) が「読み取れなかった」と付けた印なので、そのまま通します。
+
+## どこから始める?
+
+| やりたいこと | 入口 | 行き先 |
 |---|---|---|
-| `[settings]` | `passthrough` `keep` `on_error` `reserved` | 未指定列を通すか / 失敗時に元値を残すか / chozuのNG印の正規表現 |
-| `[units.<次元>]` | `base`, 単位 = 倍率 | 既定表(長さ・電圧・電流・抵抗・電力・質量・時間・圧力・周波数)への追加 |
-| `[unit_alias]` | `"ミリ" = "mm"` | 単位の表記ゆれ |
-| `[synonyms.<名>]` | `正規名 = [ゆれ...]` | 大小・全半角・空白・ハイフンを無視して突合 |
-| `[[field]]` | `src` `out` `drop_src` `required` | `out` が違えば元列は残し直後に追加、同じなら置換 |
-| | `sub` `synonyms` `on_unknown` `extract` | `on_unknown` = keep / warn / error |
-| | `to` `default_unit` `unit_out` `unit_label` `decimals` `trim` | `unit_out` = strip(数値のみ) / add(単位を付ける) |
-| `[[derive]]` | `out` `expr` `vars` `unit` `unit_out` `decimals` `after` | 宣言順に評価。`vars = { d = "列名@mm" }` で換算してから計算 |
+| まず触って、何ができるか知りたい | 画面(UI) | [まず触ってみる](#まず触ってみる5分) |
+| 自分のデータ用のルールを作りたい | 下書き機能 / AI | [ルールを作る](#ルールを作る) |
+| 結果が合っているか確かめたい | HTML レポート | [黙って通さない仕組み](#黙って通さない仕組み) |
+| 毎月・大量に回したい | コマンド(CLI) | [コマンドで使う](#コマンドで使う) |
 
-式で使えるもの: 数値, 変数, `+ - * / **`(整数指数), 括弧, `pi`, `abs min max round sqrt`。
+<sub>AI や自作の道具から動かすときは、機械向けの説明書を `tenugui agent-guide` で出せます
+([AGENT_REFERENCE.md](https://github.com/KamiyaK/tenugui/blob/main/AGENT_REFERENCE.md))。</sub>
 
-変更履歴は [CHANGELOG.md](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md)。版は `tenugui --version` で確認できる。
+## まず触ってみる(5分)
 
-## 0.18.0（書き方違いは警告しつつ値を取る）
-元データの書式が本来と違っても、直るのを待たずに値の検査を進めるための機能。
-`[[field.case]]` に `warn` を書くと、その case に一致した値は通常どおり取り出したうえで報告が出る（HTML は橙）。
+上の表と同じ架空の部品表を、画面で変換してみます。
+
+**1. インストールとサンプルの取得**(Python 3.11 以上)
+
+```bash
+pip install tenugui
+git clone https://github.com/KamiyaK/tenugui.git    # サンプルを使うため
+```
+
+Git が無い場合は、GitHub の「Code → Download ZIP」で取得して展開しても構いません。
+
+**2. 画面を起動**
+
+```bash
+tenugui ui
+```
+
+**3. 画面で操作**
+
+| | 操作 | 選ぶもの |
+|---|---|---|
+| ① | 「入力CSV」の **参照** | `tenugui/examples/quickstart_input.csv` |
+| ② | 「ルールTOML」の **参照** | `tenugui/examples/quickstart.toml` |
+| ③ | **変換** | ― |
+| ④ | **レポートを開く** | ― |
+
+入力CSV のあるフォルダに `tenugui_out` ができて、次のファイルが入ります。
+
+- `quickstart_input_tenugui.csv` ― 変換した結果
+- `quickstart_input_tenugui.html` ― 元の値と変換後を並べて色分けしたレポート(ブラウザで開く)
+- `quickstart_input_tenugui.json` ― 同じ内容を、機械が読む形にしたもの
+
+<table>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/KamiyaK/tenugui/main/docs/images/ui-main.png" alt="UI: 問題の内訳と修正案"></td>
+    <td><img src="https://raw.githubusercontent.com/KamiyaK/tenugui/main/docs/images/report.png" alt="HTML レポート: 元の値と変換後を並べた表"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>画面 ― 問題を種類ごとにまとめ、直し方の案を出す</sub></td>
+    <td align="center"><sub>HTML レポート ― 赤と黄が、確認の要る値</sub></td>
+  </tr>
+</table>
+
+> `No module named 'tkinter'` と出るときは、Python に tkinter が入っていません。
+> Windows は python.org のインストーラー(「tcl/tk and IDLE」にチェック)、
+> Ubuntu などは `sudo apt install python3-tk` で入ります。
+
+**次は:** 自分のデータで使うなら → [ルールを作る](#ルールを作る)
+
+## tenugui とは
+
+`tenugui`(手拭い/てぬぐい)は、CSV の中の**書き方のばらつきをそろえる**ツールです。
+Excel 帳票からデータを取り出す [chozu](https://github.com/KamiyaK/chozu)(手水)の後ろにつなぐために作りましたが、
+1行目が見出しの CSV なら、ほかのデータにも使えます。
+
+どの列をどうそろえるかは、TOML ファイルに書きます。上の例のルールは、これで全部です。
 
 ```toml
-[codes]                                  # 自分で決める報告コード（CU000〜CU999）
-CU001 = { meaning = "単位なし（記載ルール違反）", hint = "元データの修正を依頼" }
-
-[[field]]
-src = "len"
-[[field.case]]                           # 本来の形
-pattern = "#±#mm"
-parts = { n1 = "len_nom", n2 = "len_tol" }
-[[field.case]]
-pattern = "#mm"
-parts = { n1 = "len_nom" }
-warn = "公差なし"                        # メッセージを書くと C151（警告）
-[[field.case]]
-pattern = "#"
-parts = { n1 = "len_nom" }
-warn = "CU001"                           # コードを書くと [codes] の内容で報告
-```
-
-- 警告なので、既定では変換は止まらない（`--fail-on warn` で止められる）。`[codes]` で `severity = "E"` にするとエラーになる
-- `warn` は「意味が1通りに決まる書き方違い」だけに付ける。2通りに読める値は `[[hold]]`、誤記は `[[correct]]`。何でも受ける case に付けると check が L601 で警告する
-
-## 0.13.1（黙って違う値にしない）
-いじわる試験の第2弾。落ちはしないが、黙って違う値になる・黙ってファイルを壊すものを直した版。
-主なもの: 丸数字つきの値 `5①` を 51 と読んでいた／許容差の `1,200±50W` の基準値が 1 になっていた／`-o` にルールTOMLを指定すると上書きしていた／
-一括変換で同名の出力を上書きしていた。正しい設定と普通の値では、変換結果は変わらない。詳しくは [CHANGELOG.md](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md)。
-
-## 0.13.0（堅くする）
-壊れた入力・変な値・間違った設定を与える「いじわる試験」と、chozu との連携テストで見つかった不具合を直した版。
-主なもの: シート名が `#` で始まる行を黙って捨てていた／ヘッダより列の多い行の値を黙って捨てていた／設定の型違いで落ちていた／
-空白が何万個も続く値で止まっていた。詳しくは [CHANGELOG.md](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md)。
-
-テストの走らせ方:
-
-```
-python -m pytest                                   # 全部（chozu が無ければ連携の一部は飛ばす）
-PYTHONPATH=src:../chozu/src python -m pytest tests/chozu_pipeline     # 本物の chozu を動かして連携を確かめる
-```
-
-## 0.11.0 の追加（元データの問題を黙って直さない）
-
-ルールTOML には「意味を変えない言い換え」（表記ゆれ・単位）だけを書く。元データそのものの問題は、
-別のファイル `<ルール名>.corrections.toml` に **理由つきで** 書く。このファイルを置かなければ、今までと何も変わらない。
-
-| 値の状態 | 書く場所 | 変換 | レポートの色 |
-|---|---|---|---|
-| 意味が同じ言い換え・単位や書式の違い | ルールTOML（`synonyms` など） | する | 緑（表記統一） |
-| 誤記で、正しい値が言い切れる | `[[correct]]` | 直してから変換する | 青（訂正） |
-| 2通りに読める・聞かないと決まらない | `[[hold]]` | しない（元の値のまま） | 紫（保留） |
-| 値そのものの設計上の誤り | 書かない（tenugui では直さない） | — | — |
-
-```toml
-# rules.corrections.toml（rules.toml と同じ場所に置くと自動で読む）
 schema_version = 1
 
-[[correct]]
-column = "outer_dia"
-value = "35nm"
-to = "35mm"
-reason = "外径が nm になることはない。同じ形の他のシートはすべて 35mm"   # 必須
-
-[[hold]]
-column = "test_volt"
-value = "100/200V"
-reason = "100V と 200V の併記か、100〜200V の範囲か、この値だけでは決められない"   # 必須
-ref = "設計担当に照会中"          # 任意
-# key = ["P003"]                 # 任意: シート名で絞る。chozu の結合出力なら "仕様書.xlsx / P003"、全シートは "仕様書.xlsx / *"
-```
-
-- **修正依頼リスト** `<名>_tenugui_fix.csv`: 訂正・保留のかかったセルを、元の値・訂正後・理由つきで1行ずつ。元データを直す人にそのまま渡せる。同じ内容が HTML レポートにも出る
-- **元データが直ると分かる**: 当たらなくなった訂正・保留を `L301` / `L302` で知らせる（消してよい）
-- **保留が残っていたら止める**: `tenugui convert ... --fail-on hold`（自動化に流す前の関門。見るだけなら付けない）
-- **用語対応表**: `tenugui glossary -c rules.toml --format csv > glossary.csv`（同義語表を「正式名 ← 別名」にしたもの）。HTML レポートには、その入力で実際に使われた表記と件数が出る
-- 動く例: `examples/corrections_demo.toml`
-
-## 0.10.0 の追加
-- **UI**: 「形」タブ、「内訳と修正案」タブ、「レポートを開く」ボタン。「検証」は `[[test]]` も実行する
-- **書き方が混ざる列の例**: `examples/mixed_formats.toml`（`7±2mm` / `7mm±2` / `7mm±2mm` の混在、`3400W+238-272(15.64～18.19A)`、`8mm` に `分光` が混ざる列）
-
-## 0.9.0 の追加（書く量を減らす）
-
-**列のまとめ指定** — 同じルールを複数の列にかける。
-
-```toml
-[[field]]
-src = ["strip_l", "strip_r"]             # 配列で並べる
-number_only = true
-strip_units = ["mm"]
+[synonyms."材質"]            # 大小・全角半角・空白・ハイフンの違いは、書かなくても同じとみなす
+"SUS304" = []
+"SUS316" = []
 
 [[field]]
-for = { n = ["0", "1"] }                 # 組み合わせの数だけ展開。src と out の {n} を置き換える
-src = "wire{n}_length"
+src = "材質"
+synonyms = "材質"
+on_unknown = "warn"          # 表に無い書き方は、そのまま残して警告する
+
+[[field]]
+src = ["外径", "長さ"]
+to = "mm"                    # mm に換算して、数値だけにする
+default_unit = "mm"          # 単位が無い値は mm とみなす
+
+[[field]]
+src = "定格電圧"             # 100±5V を 100 と 5 に分ける
 preset = "tolerance"
-drop_src = true
-each = { number_only = true, strip_units = ["mm"] }               # 全部の部品に共通の指定
-parts = { nom = "wire{n}_len_nom", tol = "wire{n}_len_tol" }      # 部品名 = "出力列名" の短縮形
+drop_src = true              # 元の列は消す
+each = { to = "V" }
+parts = { nom = "電圧", tol = "電圧_許容差" }
 ```
 
-- `for` は複数の名前を書ける（`for = { n = ["0", "1"], side = ["l", "r"] }` は4列）。`out` には `{src}`（元の列名）も書ける
-- `each` は `parts` の全部品に共通の指定。部品側に同じキーがあれば部品が優先。`[[field.case]]` では field に書くと全 case に、case に書くとその case に効く
-- `parts` の値は、出力列名だけなら文字列で書ける
+ルールを書いていない列は、1文字も変えずにそのまま通します。
 
-**空として扱う値** — `[settings] null_values = ["-", "なし", "未定"]`。ルールのかかった列で、これらの値を空と同じに扱う（全角半角・大小は無視、完全一致）。ルールのない列は変えない。
+## なぜ tenugui なのか
 
-**下書き・集計から外す列** — `[settings] ignore_columns = ['missing_info\d*(#\d+)?', 'メモ']`。列名に全体一致する正規表現で書く。当たった列は `draft` と `survey`（UI の「形を集計」も）に出ない。変換ではルールが無ければそのまま通る。既定は chozu がセクションごとに付ける補助列 `missing_info0` / `missing_info1`（重複して `#2` が付いたものも含む。design_erc の既定と同じ）。書くと既定を置き換えるので、補助列も外すなら既定の式も一緒に書く。
+|                                    | tenugui | Excel の置換 | pandas など | LLM |
+| ---------------------------------- | :-----: | :----------: | :---------: | :-: |
+| 同じ入力なら毎回同じ結果           |   ✅    |  △ 手作業   |     ✅      | ❌ |
+| 単位の換算(`4cm` → `40`)         |   ✅    |      ❌      |   △ 自作   | △ 検算が要る |
+| 直せなかった値を全件報告           | ✅ 標準 |      ❌      |   △ 自作   | ❌ |
+| 何をどう変えたかが残る             | ✅ 標準 |      ❌      |   △ 自作   | ❌ |
+| ルールをテキストで版管理           |   ✅    |      ❌      |  ✅ コード  | ― |
+| ローカル完結(データ非送信)       |   ✅    |      ✅      |     ✅      | △ たいてい送信 |
 
-**フォルダ一括** — `tenugui convert フォルダ -c rules.toml` で、中の `*.csv` を全部変換する。ファイルを複数並べてもよい。最後に合計を出す。
+どれも工夫すれば近いことはできます。tenugui は、**読めない値を黙って通さず、
+変えた値をすべて記録する**仕組みを、最初から持っています。
 
-**設定の書き方を出す** — `tenugui schema`（agent 向けは `--format json`）。キー・型・既定値・併用できないキー・preset の部品名・報告コードの一覧。
+## コマンドで使う
 
-**エラーメッセージ** — 綴り間違いに候補を出す（キー、列名、単位、preset、同義語表の名前）。TOML の構文エラーには、よくある原因を添える。
+画面と同じことはコマンドでもできます(大量処理や定期実行向け)。
+取得したリポジトリの一番上で実行します。
 
-## 0.8.0 の追加
+```bash
+# 1. ルールと入力が合っているか確かめる
+tenugui check -c examples/quickstart.toml examples/quickstart_input.csv
 
-**出力は3つ** — `tenugui_out/` に次を書く。
-
-| ファイル | 用途 |
-|---|---|
-| `<名>_tenugui.csv` | 変換結果 |
-| `<名>_tenugui.html` | 人が見るレポート（1ページ。ブラウザで開くだけ） |
-| `<名>_tenugui.json` | 機械が読むレポート（問題の全件・変更セル・前後チェック） |
-
-従来の `_conv.csv`・`_diff.csv`・`.log` は `--detail-files` を付けたときだけ出す（同じ内容は JSON に入っている）。
-
-**HTMLレポート** — ルールのかかった列について「元の値 → 変換後」を並べ、セルに色を付ける。
-赤 = 変換できなかった値、黄 = 変換したが要確認、緑 = 変換した値、灰 = 抽出NG印。「問題のある行だけ表示」で絞れる。
-2000 行を超える入力では、問題のある行だけを表に載せる。
-表は見えている行・列だけを描くので、行や列が多くてもスクロールが重くならない。見出しと、左端の行番号・キーの列はスクロールしても残る。画面に出ていない行はブラウザの Ctrl+F では見つからないので、表の上の「行を探す」を使う（品番・値・コードで絞り込む。全角半角・大小は無視）。長い値は80文字で省略し、全文はカーソルを合わせると出る。
-表のデータは圧縮して埋め込むので、行・列が多くてもメールに添付できる大きさになる（開くには新しい Edge / Chrome / Firefox / Safari が要る。Internet Explorer では表が出ない）。圧縮しないときは `convert --plain-html`、UI では「HTMLを圧縮しない」にチェック。
-
-**少数派の形の警告（C131）** — 変換はできたが、その列の中で少数派の形の値を警告する（`7mm` が並ぶ列の `7` や `1,200mm` など）。
-誤変換の見落としを減らすためのもので、値は変換する。値のある行が 20 以上の列が対象。`[settings] rare_shape = 0` で無効、既定は 0.05（5% 以下）。
-`pattern` / `match` / `case` で形を明示した列は対象外。
-
-## 0.7.0 の追加（値のばらつきへの対応）
-
-**形の集計** — 数値を `#` に置き換えた「形」ごとに件数を出す。どんなばらつきがあるかを最初に把握する。
-
-```
-tenugui survey in.csv              # 数値を含み、形が2種類以上ある列の概況
-tenugui survey in.csv -k 列名       # 1列を詳しく（形・値・単位・表記ゆれ候補）
-tenugui survey in.csv -o 形.xlsx    # 概況（UIの「形」タブと同じ表）を Excel に。.csv なら CSV（utf-8-sig）
+# 2. 変換する — examples/tenugui_out/ に CSV・HTML・JSON ができる
+tenugui convert examples/quickstart_input.csv -c examples/quickstart.toml
 ```
 
-UI では、表のあるタブ（形・問題・内訳と修正案・変更・出力プレビュー・前後チェック）を開いて
-「表示中のタブを書き出す」を押すと、画面に出ている内容そのままを Excel / CSV に保存できる
-（「問題」は絞り込み後、「出力プレビュー」は先頭200行。前後チェックは xlsx なら2シート、CSV なら2ファイル）。
-
-**pattern（簡易記法）** — 形をそのままルールに書ける。正規表現は不要。
-
-```toml
-[[field]]
-src = "wire_length"
-pattern = "#±#mm"          # 7±2mm → 7, 2
-parts = { n1 = { out = "len_nom", number_only = true, strip_units = ["mm"] }, n2 = { out = "len_tol", number_only = true, strip_units = ["mm"] } }
+```
+5 行を変換 → examples/tenugui_out/quickstart_input_tenugui.csv
+エラー 1 件 / 警告 1 件
+      1 件  C121 材質  形 ステンレス  例 ['ステンレス']
+      1 件  C101 長さ  形 約#mm  例 ['約1200mm']
+値が変わったセル 8 件
+変換前後チェック: OK（違反 0 / 欠落 0）
 ```
 
-- `#` は数値（左から `n1`, `n2`, …）。`{nom}` と書けば名前を付けられる
-- `[ ... ]` は省略可能な部分（`{w}W[±{tol}W][({lo}~{hi}A)]`）
-- 数値の直後の文字（`mm`, `W`）はその数値の単位。書いた単位にだけ一致する（`#±#mm` は `7±2cm` に一致しない）
-- 単位のない数値は、同じ括弧区間の隣の数値の単位を借りる
-- 空白の有無、全角/半角、`～`/`~` の違いは吸収する
+フォルダを渡すと、中の CSV をまとめて変換します(`tenugui convert フォルダ -c rules.toml`)。
+自動処理に組み込むときは `--fail-on error` を付けると、読めない値が残ったときに終了コード 1 で止まります。
 
-**case（複数の書式を順に試す）** — 1つの列に書式が混ざっているとき。上から順に試し、最初に一致したものを使う。
+chozu とつなぐ場合:
 
-```toml
-[[field]]
-src = "wire_length"
-drop_src = true
-[[field.case]]
-pattern = "#±#mm"
-parts = { n1 = { out = "len_nom", number_only = true, strip_units = ["mm"] }, n2 = { out = "len_tol", number_only = true, strip_units = ["mm"] } }
-[[field.case]]
-pattern = "#mm"                      # 許容差なし → len_tol は空
-parts = { n1 = { out = "len_nom", number_only = true, strip_units = ["mm"] } }
+```bash
+chozu extract "./in/*.xlsx" SPEC --toml 設定.toml --merge
+tenugui convert out/output_SPEC_merged.csv -c rules.toml
 ```
 
-- 各 case は `pattern` / `preset` / `match` のどれか + `parts`。同じ出力列名を複数の case で使える
-- 一致した case に無い出力列は空。どれにも一致しなければ C111（メッセージに形が入る）
-- convert は「書式の内訳」（どの case で何件通ったか・不一致の件数）を表示・ログに出す
+## できること
 
-**問題の内訳** — convert は問題を「列 × コード × 形」でまとめて表示する（JSON は `issue_groups`）。
+- **表記ゆれの統一** — 同義語表で正式名にそろえます。大小・全角半角・空白・ハイフンの違いは、書かなくても吸収します
+- **単位の換算** — 長さ・電圧・電流・抵抗・電力・質量・時間・圧力・周波数・温度。`mm^2` や `m/s` のような複合単位も扱え、
+  表に無い単位は追加できます
+- **1つの値の分解** — `100±5V` → `100` と `5`、`11.5～13.5A` → 下限と上限。
+  `pattern = "#±#mm"` のように、見たままの形で書けます。1つの列に書き方が混ざっていても構いません
+- **計算した列** — 単位をそろえてから計算します(外径から断面積を出す、など)
+- **ルールの下書き** — 今のデータを調べて、ルールの下書きを作ります
+  `tenugui draft in.csv`
+- **修正案** — 読めなかった値を種類ごとにまとめ、ルールの直し方の案を出します
+  `tenugui suggest in.csv -c rules.toml`
+- **変更の影響の確認** — ルールを直す前と後で、どの値が変わるかを比べます
+  `tenugui impact in.csv -c 新.toml --base 旧.toml`
+- **画面** — 変換・レポート・修正案・値の試し打ちが、ブラウザや外部ソフトなしで使えます(`F1` でキーの一覧)
+  `tenugui ui`
 
-**suggest** — まとめた問題ごとに、設定の修正案（TOML断片）を出す。案は推測なので、適用後に `check` で確かめる。
+すべてのコマンドとルールの書き方は
+**[ユーザーガイド](https://github.com/KamiyaK/tenugui/blob/main/docs/USER_GUIDE.md)** を参照してください。
+書けるキーの一覧は `tenugui schema` でも出せます。
 
-```
-tenugui suggest in.csv -c rules.toml
-```
+### ルールを作る
 
-**回帰テスト** — 設定の中に「入力 → 期待値」を書いておく。`check` と `test` で実行され、ルールを直したときに壊れていないか分かる。
+1. **下書きを作る** — 画面の **下書きを作る** か `tenugui draft in.csv`。先頭に、全部の列について
+   「ルール / 要確認 / ルールなし」と理由が書かれます
+2. **「要確認」を見直す** — 似ている表記をまとめたところや、仮に付けた列名は推測です
+3. **検証して、変換する** — `tenugui check` → `tenugui convert`。残った問題は `tenugui suggest` で直し方の案を見ます
 
-```toml
-[[test]]
-name = "許容差つき"
-in = { wire_length = "330±15mm" }
-out = { len_nom = "330", len_tol = "15" }
+AI に頼むときは、CSV のサンプルと一緒に「先に `tenugui agent-guide` を読んで、`check` と `convert` で
+確かめてからルールを出して」と伝えてください。変換そのものは決定的なままで、AI が手伝うのはルール作りだけです。
 
-[[test]]
-in = { wire_length = "不明" }
-codes = ["C111"]                     # 期待する報告コード（省略時は「問題なし」を期待）
-```
+## 黙って通さない仕組み
 
-`tenugui try -c rules.toml --field wire_length "330mm" --as-test` で、今の結果を `[[test]]` として出せる。
+- **報告** — 読めない値・換算できない単位・同義語表に無い値を、理由と直し方のヒントつきで全件出します。
+  元の値はそのまま残ります(空にする設定もできます)
+- **少数派の警告** — 変換できても、`7mm` が並ぶ列の `7` のように、その列で珍しい書き方なら知らせます
+- **変換前後チェック** — 変換のたびに、行が減っていないか、ルールの無い列が変わっていないかを確かめます
+- **訂正と保留** — 元データの誤記は、ルールと別のファイルに**理由つきで**書きます。判断できない値は「保留」にして、
+  変換せずに残します。どちらも、元データを直す人に渡せる修正依頼リストになります
 
-**影響差分** — ルールを変えたとき、同じ入力の出力がどう変わるかを出す。
+  | 値の状態 | 書く場所 | 変換 |
+  |---|---|---|
+  | 意味が同じ言い換え・単位や書式の違い | ルールの TOML | する |
+  | 誤記で、正しい値が言い切れる | 訂正 `[[correct]]` | 直してからする |
+  | 2通りに読める・聞かないと決まらない | 保留 `[[hold]]` | しない |
 
-```
-tenugui impact in.csv -c rules.toml --base rules_old.toml     # 設定の前後
-tenugui compare old_out.csv new_out.csv                        # 出力CSV同士
-```
+- **テスト** — ルールの中に「入力 → 期待する値」を書いておくと、直したときに壊れていないか確かめられます
 
-## 0.6.0 の追加
-- **`number_only` は「指定した単位だけ」処理する**: `strip_units` に捨ててよい単位を必ず書く。それ以外の単位は黙って捨てず `C104` エラーにして元の値を残す。換算はしない
-  ```toml
-  [[field]]
-  src = "len"
-  number_only = true
-  strip_units = ["mm", "cm"]     # 330mm → 330、12cm → 12（120にはならない）。5V や 20% は C104
-  ```
-  単位なしの値はそのまま通る。単位の表記ゆれは `[unit_alias]` が効く（`5ボルト` を V として許可できる）。`個` のような単位表に無い語も書ける。何でも捨てたいときだけ `strip_units = ["*"]` と明示する（`10/20` や `10±0.2` のように、後ろに別の数字が続く値はエラーになる）。`to`/`default_unit`/`unit_out`/`unit_label` とは併用不可
-- **元のデータを消す `drop_src = true`**: 分割・変換したあと元の列を出力から消す。`preset`/`match` の行にも、`out` を別名にした通常の field にも書ける
-  ```toml
-  [[field]]
-  src = "spec"
-  preset = "tolerance_range"
-  drop_src = true
-  parts = { nom = { out = "w", to = "W" }, rlo = { out = "a_min", to = "A" } }
-  ```
-  変換に失敗した行の元の値は、出力CSVからは消えるが `*_conv.csv` の raw とログに記録される（ログに「削除した元の列」と失敗行数が出る）。`[[derive]]` は消した列も参照できる。**`drop_src` と、元の列と同じ名前への出力（`out = src`）は同時に使えない**（列が消えるため設定エラー）。前後チェックでは意図した削除は違反にしない
+値が規格や設計として正しいかどうかは、tenugui では判定しません。
 
-## 0.5.0 の追加
-- **`preset = "tolerance_range"`**: `1250W±100W(11.5～13.5A)` → `1250W` / `100W` / `11.5A` / `13.5A`（部品名 nom / tol / hi / lo / rlo / rhi。`to` と `unit_out = "add"` で単位つきのまま、単位が違えば換算して出力）
-  ```toml
-  [[field]]
-  src = "spec"
-  preset = "tolerance_range"
-  parts = { nom = { out = "w", to = "W", unit_out = "add" }, tol = { out = "w_tol", to = "W", unit_out = "add" }, rlo = { out = "a_min", to = "A", unit_out = "add" }, rhi = { out = "a_max", to = "A", unit_out = "add" } }
-  ```
-- **「A,B,CならA」の使い方**: `examples/abc.toml` 参照。(1) 値が A でも B でも C でも A にそろえる → `[synonyms.x]` に `"A" = ["B", "C"]` と書き、field から `synonyms = "x"` で参照。(2) セルが `A,B,C` と並んでいるとき先頭の A だけにする → `extract = '^([^,、]+)'`
+## 動作環境
 
-## 0.4.0 の追加
-- **1つの値の分割 `preset`**: `100±5V` → (100, 5) のような典型形は正規表現なしで書ける。
-  ```toml
-  [[field]]
-  src = "volt"
-  preset = "tolerance"          # 100±5V / 100V±5V / 100±5 / 100+5/-3V / φ13±0.2 / 100V
-  parts = { nom = { out = "v_nom", to = "V" }, tol = { out = "v_tol", to = "V" } }
-  ```
-  `tolerance` は部品 nom / tol / hi / lo、`range`（`11.5～13.5A`）は lo / hi。`to` を付けた部品は、同じ値の中の単位を共有して換算する（`1.2kV±50V` → 1200, 50）。許容差が無い値（`100V`）は tol が空になる。括弧つきなど複雑な形は `match`/`parts`
-- **出力は `tenugui_out` フォルダにまとめる**: 既定は入力CSVのあるフォルダの `tenugui_out/`（無ければ作る）。変換結果 `*_tenugui.csv`、変換レポート `*_conv.csv`、差分 `*_diff.csv`、実行ログ `*.log` が入る。`--out-dir` で場所、`--timestamp` で日時付き、`--no-diff` で差分なし。`draft` の既定出力も同じフォルダ
-- **変換前後チェック**: 変換のたびに自動で突き合わせる。行数、ルール対象外の列が変わっていないか、抽出NG印が保たれているか、列が消えていないか、値が空になった(欠落)セルを検査。`tenugui verify 入力.csv 出力.csv -c ルール.toml` は、ディスク上の出力が設定と食い違う（古い・手編集）ことも検出する
-- **UI**: 「前後チェック」タブ（列ごとの要約・違反・行を指定した前後表示・出力CSVの読み直し検証）、「出力フォルダを開く」ボタン
+- Python 3.11 以上。ほかに必要なものはありません(標準ライブラリだけで動きます)
+- Windows と Linux で自動テストをしています
+- 入力は CSV(UTF-8 が既定。Shift_JIS は `encoding_in = "cp932"`)。Excel ファイルは直接読めません
+- 表示は日本語だけです
+- HTML レポートの表を見るには、新しい Edge / Chrome / Firefox / Safari が必要です
 
-## 0.3.0 の追加
-- **複合表記の分解**: `match`（名前付きグループ）＋`parts` で1列を複数列へ（`φ13±0.2` → 13 と 0.2、`1250W±100W(11.5～13.5A)` → 4項目、`4(二重)` → 数と注記）。`unit_group` で単位を共有、省略可能な部分は空になる
-- `convert --diff`（値が変わったセルの前→後を `*_diff.csv`）／ `--verify`（結果を再度通して値が変わる列＝冪等でない列を検出）／ `check` の lint（L101: 単位なし出力で default_unit なし 等）
-- `lock`: 列構成を `*.lock.json` に記録し、以後 chozu 側の列の増減を C003 で警告
-- `survey` が表記ゆれ候補（exact / similar）と複合表記の例を出す。`draft` が実態からルールの下書きを作る（数字違いの型番は束ねない）
-- agent向け: `--format json`（check/convert/survey/try）、`try`（CSVなしで段階ごとの途中経過を見る）、`--fail-on`、問題ごとの `hint`、`AGENT_REFERENCE.md`
-- 簡易UI: `tenugui ui`（tkinter。検証・変換・問題一覧・変更・プレビュー・試し打ち）。`F1` でキーの一覧（`F5` 変換、`Ctrl+C` 表をコピー など）
+## FAQ
 
-## 方針（決めたこと）
-- 換算できるのは単位表にある同一次元だけ。未定義の単位・次元違い・数値で読めない値は **黙って通さず** 変換レポートに出す
-- 失敗時は既定で元の値を残す（`on_error = "empty"` で空にもできる）
-- 派生値は、入力が空なら空、NG印なら空＋警告、変換失敗なら上流で報告済みとして二重報告しない
-- 重複する列名は `name#2` のように一意化して出力する
+**Q. chozu が無くても使える?**
+使えます。1行目が見出しの CSV なら、どこで作ったものでも構いません。1列目は、報告で「どの行か」を示す名前として使います。
 
-## レポートのコード
-C001/C002 設定と入力列の不一致 / C101 数値+単位として読めない / C102 単位なし・default_unit未指定 /
-C103 換算不可 / C111 extract不一致 / C121 同義語表に該当なし / C201 必須が空 /
-C301 派生: 変数が読めない / C302 派生: NG印入力(W) / C303 計算不可 / C304 単位省略を仮定(W) /
-C305 派生: 換算不可 / C311 単位付き生値に `@単位` 指定なし /
-C151 case の warn（書き方違い、値は取得）(W) / CU000〜CU999 利用者が `[codes]` で決めたコード
+**Q. AIは使っていないの?**
+tenugui の動作には使っていません。変換は完全にルールベースです。下書きや修正案は、文字列の形や似ている度合いからの
+推定(AIではない)で、人が確かめてからルールに入れる前提です。なお、tenugui の開発にはAIを使っています。
 
-## 複合単位と式定義の単位（0.2.0）
-- `mm^2` `mm2` `mm²` `mm*mm` `m/s` `kg*m/s^2` を単位として解釈し、同じ次元同士なら換算する（`100mm^2` → `to = "m2"` など）
-- 倍率で換算できない単位は式で定義する（変数は x）。℃・°F は既定で入っている:
-  `[units.temperature]` に `"°C" = { to_base = "x + 273.15", from_base = "x - 273.15" }`
-- 式定義の単位は複合単位の中では使えない（`W/°C` はエラー）
-- `[[derive]]` は `unit`（式の結果の単位）と `to`（その単位へ換算して出力）を持てる
-- 別名列(`out` が `src` と違う)で変換に失敗したときは空にする（生の複合文字列を複製しない）
+**Q. データはどこかに送信される?**
+いいえ。すべて手元のPCで処理し、外部への送信はありません。
 
-`examples/` に sample.toml と sample_input.csv。テストは `pytest`。
+**Q. 元の CSV は書き換わる?**
+書き換わりません。結果は別のファイルに出します。入力やルールと同じ名前に出そうとしたときは、書かずに止まります。
+
+**Q. 「tenugui」の意味は?**
+手水(chozu)で手を洗ったあとに拭く、手拭いです。取り出したデータの水気を拭き取って、使える形に整えます。
+
+## 変更履歴
+
+現在はアルファ版(0.x)です。変更点は [CHANGELOG.md](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md) にまとめています。
+0.x のあいだは、出力が変わることがあります(ルールの既存の書き方の意味は変えない方針です)。
+業務で使うときは、バージョンを固定してインストールしてください(例: `pip install "tenugui==0.19.0"`)。
+
+## 不具合の報告・要望
+
+[GitHub の Issue](https://github.com/KamiyaK/tenugui/issues) にお願いします。`tenugui --version` の結果と、
+問題の出る値とルールを**架空のものに置き換えて**書いてもらえると助かります。公開の場所なので、
+社内のデータやファイルは貼らないでください。返事や修正の時期は約束できません。
+
+## ライセンス
+
+MIT License. 詳細は [LICENSE](https://github.com/KamiyaK/tenugui/blob/main/LICENSE) を参照。

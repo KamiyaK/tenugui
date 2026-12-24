@@ -4,7 +4,7 @@
 1.0.0 までは、設定ファイル（`schema_version = 1`）の既存の書き方の意味は変えない方針。
 
 > **リリースの手順**: ふだんのプルリクエストでは版番号を上げず、変更点を下の `[Unreleased]` に書き足す。
-> リリースするときだけ、版番号を上げ（`pyproject.toml`・`src/tenugui/__init__.py`・`AGENT_REFERENCE.md`）、
+> リリースするときだけ、版番号を上げ（`pyproject.toml`・`src/tenugui/__init__.py`・`AGENT_REFERENCE.md` とその写し・README の `tenugui==x.y.z`）、
 > `[Unreleased]` を `[x.y.z] - 日付` に書き換えるプルリクエストを出す。main でテストが通ると、タグと GitHub Release ができ、PyPI への公開まで自動で行われる。
 
 ## [Unreleased]
@@ -20,6 +20,10 @@
 - UI で、前の結果を上書きする前に確認を出す。同じ画面で同じ入力を変換し直すときは出さない
 
 ### ドキュメント
+- README を、初めての人向けに書き直した（変換の前と後の例、5分で試す手順、FAQ など。chozu の README と同じ構成）。
+  版ごとの追加として書いていた細かい説明は、話題ごとに `docs/USER_GUIDE.md` へまとめ直した。
+  載せている例が書いてあるとおりに動くことを、テストで確かめるようにした
+- 例を追加: `examples/quickstart.toml`（README の「まず触ってみる」で使う）
 - AGENT_REFERENCE に抜けていたオプションを足した（`survey --top`、`compare --encoding`、`try --format` など）。
   コマンドのオプション・報告コード・設定のキーが実装とずれていないかを、テストで確かめるようにした
 
