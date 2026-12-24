@@ -11,7 +11,7 @@ import unicodedata
 from pathlib import Path
 
 from .core import Config, Issue, _is_reserved, is_case_warn_code, uniquify
-from .corrections import KIND_LABEL, Provenance
+from .corrections import KIND_LABEL, Provenance, is_merged, row_name
 
 MAX_HTML_ROWS = 2000      # これを超える入力は、問題のある行だけを表に載せる
 DISPLAY_CHARS = 80        # 表のセルに出す文字数。長い値は省略し、全文はカーソルを合わせると出る
@@ -240,7 +240,7 @@ def _provenance_html(pv: dict) -> list[str]:
                  "どちらも元データ側で直すと、この一覧から消えます</div>")
         if pv["fix_requests"]:
             P.append("<div class='wrap'><table><thead><tr><th>種類</th><th>件数</th><th>列</th><th>元の値</th>"
-                     "<th>訂正後</th><th>理由</th><th>根拠</th><th>該当（先頭列の値）</th></tr></thead><tbody>")
+                     "<th>訂正後</th><th>理由</th><th>根拠</th><th>該当（行の名前）</th></tr></thead><tbody>")
             for g in pv["fix_requests"]:
                 keys = ", ".join(g["keys"]) + (" …" if g["keys_truncated"] else "")
                 P.append(f"<tr><td class='{'cor' if g['kind'] == 'correct' else 'hold'}'>{KIND_LABEL[g['kind']]}</td>"
@@ -378,7 +378,7 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
     if not groups and not derives:
         P.append("<p class='meta'>ルールのかかった列はありません</p>")
     else:
-        key_name = uh[0] if uh else ""
+        key_name = " / ".join(uh[:2]) if is_merged(uh) else (uh[0] if uh else "")
         # 表は行ごとのデータを埋め込み、見えている行だけをブラウザで描く（行数・列数が多くてもスクロールが重くならない）。
         # セル = 文字列 | [文字列, 色] | [文字列, 色, 理由の番号, 印の番号]。理由と印は重複が多いので表にまとめる
         titles: dict[str, int] = {}
@@ -404,7 +404,7 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
         data_rows = []
         for n in show:
             r_in, r_out = rows[n - 1], out_rows[n - 1]
-            r = [n, 1 if n in bad_rows else 0, r_in[0] if r_in else ""]
+            r = [n, 1 if n in bad_rows else 0, row_name(uh, r_in)]
             for src, outs in groups:
                 i = iidx[src]
                 raw = r_in[i] if i < len(r_in) else ""

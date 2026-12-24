@@ -191,7 +191,7 @@ def test_live_chozu_ng_csv_and_merge_mode(chozu_run, tmp_path, capsys):
     assert code == 0 and j["rows"] == 10
     h, rows = table(j["files"]["output"])
     assert h[:2] == ["元ファイル", "シート名"] and [r[1] for r in rows] == SHEETS
-    assert {i["key"] for i in j["issues"]} == {"pipeline.xlsx"}      # --merge では先頭列がファイル名になる
+    assert {i["key"] for i in j["issues"]} == {'pipeline.xlsx / S 008', 'pipeline.xlsx / S"006'}
 
 
 def test_live_without_ng_marks(chozu_run, tmp_path, capsys):

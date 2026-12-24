@@ -38,3 +38,103 @@ def test_choosing_some_of_the_numbers_is_written_in_the_rules():
     r, issues = run(f, "10、10、5")
     assert (r["a"], r["c"], issues) == ("10", "5", [])
     assert [i.code for i in run(f, "10、20")[1]] == ["C111"]
+
+
+# ================================================================ 2. 結合出力の行の名前と key
+JA, EN = ["元ファイル", "シート名", "c"], ["Source file", "Sheet", "c"]
+ROWS = [["仕様書.xlsx", "P001", "x"], ["仕様書.xlsx", "P002", "x"], ["別.xlsx", "P002", "x"]]
+FOLDERS = [["10月/仕様書.xlsx", "P001", "x"], ["10月/仕様書.xlsx", "P002", "x"], ["11月/仕様書.xlsx", "P002", "x"]]
+
+
+def cor(*keys, **extra):
+    """key ごとに、値 x を 1, 2, 3… に訂正する設定。None は key なし。"""
+    es = [{"column": "c", "value": "x", "to": str(n), "reason": "r", **({} if k is None else {"key": k})}
+          for n, k in enumerate(keys, start=1)]
+    return config_from_dict({"schema_version": 1, **extra}, {"schema_version": 1, "correct": es})
+
+
+def fixed(cfg, header, rows):
+    return [r[-1] for r in convert_rows(cfg, header, rows)[1]]
+
+
+@pytest.mark.parametrize("header", [JA, EN])
+@pytest.mark.parametrize("key, rows, expect", [
+    ("仕様書.xlsx / P002", ROWS, "x1x"),
+    ("仕様書.xlsx/ P002", ROWS, "x1x"),
+    ("仕様書.xlsx / *", ROWS, "11x"),
+    ("仕様書.xlsx", ROWS, "11x"),                       # 今までの書き方の意味は変えない
+    ("P002", ROWS, "xxx"),                              # シート名だけでは、どのファイルか決まらない
+    ("仕様書.xlsx / P002", FOLDERS, "x11"),             # フォルダなしの key はファイル名で当たる
+    ("仕様書.xlsx", FOLDERS, "111"),
+    ("10月/仕様書.xlsx / P002", FOLDERS, "x1x"),
+    ("10月/仕様書.xlsx / *", FOLDERS, "11x"),
+    ("10月/仕様書.xlsx", FOLDERS, "11x"),
+    ("10月/仕様書.xlsx / P002", ROWS, "xxx"),           # フォルダ付きは、フォルダまで一致したときだけ
+])
+def test_key_scopes_in_merged_output(header, key, rows, expect):
+    assert "".join(fixed(cor(key), header, rows)) == expect
+
+
+def test_more_specific_key_wins():
+    c = cor(None, "仕様書.xlsx / *", "仕様書.xlsx / P002", "10月/仕様書.xlsx / P002")
+    assert fixed(c, JA, ROWS) == ["2", "3", "1"]
+    assert fixed(c, JA, FOLDERS) == ["2", "4", "3"]
+
+
+def test_full_width_slash_and_asterisk_are_sheet_names():
+    """全角の ／ と ＊ は Excel のシート名に使える。区切りや「全シート」と取り違えない。"""
+    rows = [["a.xlsx", "＊", "x"], ["a.xlsx", "A／B", "x"], ["a.xlsx", "P1", "x"]]
+    assert fixed(cor("a.xlsx / ＊"), JA, rows) == ["1", "x", "x"]
+    assert fixed(cor("a.xlsx / A／B"), JA, rows) == ["x", "1", "x"]
+
+
+def test_plain_output_still_uses_the_first_column():
+    rows = [["P001", "x"], ["A / B", "x"], ["仕様書.xlsx", "x"]]
+    assert fixed(cor("P001"), ["シート名", "c"], rows) == ["1", "x", "x"]
+    assert fixed(cor("A / B"), ["シート名", "c"], rows) == ["x", "1", "x"]
+    assert fixed(cor("仕様書.xlsx / P001"), ["シート名", "c"], rows) == ["x", "x", "x"]
+
+
+@pytest.mark.parametrize("keys", [("a.xlsx", "a.xlsx / *"), ("a.xlsx / P1", "a.xlsx/ P1")])
+def test_two_spellings_of_the_same_scope_are_an_error(keys):
+    from tenugui.core import ConfigError
+    with pytest.raises(ConfigError, match="同じ範囲"):
+        cor(*keys)
+
+
+def test_file_only_key_is_noted_with_how_to_fix():
+    from tenugui.analysis import lint
+    notes = [x for x in lint(cor("仕様書.xlsx", "10月/別.xlsx", "a.xlsx / *", "a.xlsx / P1", "P001"))]
+    assert [(x["code"], x["where"]) for x in notes] == [("L304", "[[correct]]#1"), ("L304", "[[correct]]#2")]
+    assert "'仕様書.xlsx / P002'" in notes[0]["message"] and "'仕様書.xlsx / *'" in notes[0]["message"]
+    assert lint(cor("仕様書.xlsx"), JA) and lint(cor("仕様書.xlsx"), ["シート名", "c"]) == []
+
+
+@pytest.mark.parametrize("header", [JA, EN])
+def test_every_report_names_the_row_the_same_way(header, tmp_path, capsys):
+    import csv
+    import json
+
+    from tenugui.cli import main
+    from tenugui.report import embedded_table
+    with open(tmp_path / "m.csv", "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows([header, ["仕様書.xlsx", "P001", "5 mm"], ["仕様書.xlsx", "P002", "保留"],
+                                 ["仕様書.xlsx", "P003", "abc"], ["仕様書.xlsx", "P004", "誤"]])
+    (tmp_path / "r.toml").write_text('schema_version = 1\n[[field]]\nsrc = "c"\nto = "mm"\n', encoding="utf-8")
+    (tmp_path / "r.corrections.toml").write_text(
+        'schema_version = 1\n[[hold]]\ncolumn = "c"\nvalue = "保留"\nreason = "r"\nkey = "仕様書.xlsx / P002"\n'
+        '[[correct]]\ncolumn = "c"\nvalue = "誤"\nto = "7mm"\nreason = "r"\nkey = "仕様書.xlsx"\n', encoding="utf-8")
+    assert main(["convert", str(tmp_path / "m.csv"), "-c", str(tmp_path / "r.toml"), "--detail-files"]) == 0
+    assert "L304" in capsys.readouterr().out
+    out = tmp_path / "tenugui_out"
+    rep = json.loads((out / "m_tenugui.json").read_text(encoding="utf-8"))
+    name = lambda n: f"仕様書.xlsx / P00{n}"
+    assert [(i["key"], i["code"]) for i in rep["issues"]] == [(name(2), "C141"), (name(3), "C101")]
+    assert {c["key"] for c in rep["changes"]} == {name(1), name(4)}
+    assert [c["key"] for c in rep["provenance"]["cells"]] == [name(2), name(4)]
+    assert [g["keys"] for g in rep["provenance"]["fix_requests"]] == [[name(2)], [name(4)]]
+    with open(out / "m_tenugui_fix.csv", encoding="utf-8-sig", newline="") as f:
+        assert [r[2] for r in csv.reader(f)][1:] == [name(2), name(4)]
+    t = embedded_table((out / "m_tenugui.html").read_text(encoding="utf-8"))
+    assert [r[2] for r in t["rows"]] == [name(n) for n in (1, 2, 3, 4)]
+    assert t["h1"][1][0] == " / ".join(header[:2])

@@ -48,7 +48,7 @@ class Model:
         for f in t["failures"]:
             lines.append(f"NG テスト {f['name']}: 入力 {f['in']}")
             lines += [f"     {d['column']}: 期待 {d['expected']!r} / 実際 {d['actual']!r}" for d in f["diffs"]]
-        lines += [f"注意 {w['code']} {w['where']}: {w['message']}" for w in lint(self.cfg)]
+        lines += [f"注意 {w['code']} {w['where']}: {w['message']}" for w in lint(self.cfg, uh)]
         lines += [f"注意: 列名 {d!r} が重複（#2.. を付けて区別）" for d in dups]
         dr = header_drift(toml_path, self.header) if toml_path else None
         if dr and dr["changed"]:

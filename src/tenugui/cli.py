@@ -20,7 +20,7 @@ from .analysis import (SHAPE_HEADER, case_coverage, compare_outputs, convert_to_
                        verify_before_after, verify_files, write_lock, write_log)
 from .core import (ConfigError, check_header, config_from_dict, convert_rows, did_you_mean, load_config,
                    read_csv, uniquify, write_csv, write_report)
-from .corrections import KIND_LABEL, Provenance, corrections_path
+from .corrections import KIND_LABEL, Provenance, corrections_path, key_notes
 from .export import export_tables
 
 SCHEMA = "tenugui.{}/1"
@@ -63,7 +63,7 @@ def cmd_check(args) -> int:
         drift = header_drift(args.config, header)
         if args.idempotent:
             idem = idempotency_report(cfg, header, rows)
-    warns = lint(cfg)
+    warns = lint(cfg, uh if args.input else None)
     if args.input and cfg.corrections:
         warns = warns + [{"code": "L303", "where": e.where,
                           "message": f"訂正・保留の列 {e.column!r} が入力にありません{did_you_mean(e.column, uh)}"}
@@ -269,7 +269,7 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
          "issues": shown, "issues_truncated": len(shown) < len(idicts),
          "changed_cells": len(changes),
          "verification": {"ok": ver["ok"], "summary": ver["summary"], "violations": ver["violations"][:50]},
-         "not_idempotent": idem, "lint": lint(cfg), "provenance": pv,
+         "not_idempotent": idem, "lint": lint(cfg, uh), "provenance": pv,
          "header": {"sha": r["header_sha"], "duplicates": dups, "drift": drift}}
     if batch:
         j["_unused"] = [u["where"] for u in r["unused"]]
@@ -289,6 +289,7 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
         L += [f"  {KIND_LABEL[g['kind']]} {g['count']:4d} 件  {g['column']}: {g['value']!r}"
               + (f" → {g['to']!r}" if g["to"] else "") + f"  理由: {g['reason']}" for g in pv["fix_requests"][:10]]
         L += [f"注意 {u['code']} {u['where']}: {u['message']}" for u in pv["unused"]]
+        L += [f"注意 {x['code']} {x['where']}: {x['message']}" for x in key_notes(cfg.corrections, uh)]
     L += [f"値が変わったセル {len(changes)} 件",
           f"変換前後チェック: {'OK' if ver['ok'] else 'NG'}（違反 {s['violations']} / 欠落 {s['lost_cells']}）",
           f"レポート → {files['html']}（機械用: {Path(files['json']).name}）"]
