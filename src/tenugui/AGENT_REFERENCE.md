@@ -3,6 +3,16 @@
 動機や比喩は書かない。人向けは README.md。バージョン 0.19.0 / schema_version = 1。
 このファイルはパッケージに入っている。`tenugui agent-guide` が、入っている版と同じものを出す（`--toc` 章の一覧、`--section 2d` 1章だけ）。リポジトリの main より、こちらを使う。
 
+**全部は読まない。** 作業に要る章だけを `tenugui agent-guide --section N` で読む（キーの細部は `tenugui schema --format json`）。
+
+| 作業 | 読む章（この順） |
+|---|---|
+| ルールを新しく作る | 6（手順）→ 6a（人へ返すもの）→ 2a → 2b → 必要なら 2 |
+| 書き方が混ざる列を直す | 2b → 6c → 7 |
+| 元データの誤記・判断が要る値を扱う | 2d → 6a |
+| 変換結果の問題を読む・直す | 4 → 5 の `suggest` `try` |
+| プログラムから動かす | 5 → 3b |
+
 ## 0. 不変条件
 - I1 決定的: 同じ入力・同じ設定なら同じ出力。乱数・時刻・ネットワークを使わない
 - I2 黙って通さない: 換算不能・次元違い・未定義単位・数値として読めない値は、必ず `C1xx` として報告する。値は `on_error` に従い「元の値を残す(keep)/空にする(empty)」
@@ -220,8 +230,8 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - `tenugui lock IN -c R` → R.lock.json に列構成を記録。以後 check/convert が列の増減を C003 で報告
 
 ## 6. 推奨ループ（agent）
-0. `schema --format json` で書き方を確認する
-1. `survey IN --format json` で、ばらつきのある列と形を把握する（1列を詳しく見るなら `-k 列`）。または `draft`
+0. `schema --format json` で書き方を確認する。最初のコマンドが「文字コードが合いません」（終了コード 2）で止まったら、CSV は UTF-8 ではない。Excel で保存した CSV なら `[settings] encoding_in = "cp932"` だけを書いた TOML を作り、以後 `-c` で渡す
+1. `survey IN --format json` で、ばらつきのある列と形を把握する（1列を詳しく見るなら `-k 列`）。または `draft`。列や行が多くて出力が大きいときは、`-k 列 --top 10` で1列ずつ見る。CSV を丸ごと読み込まない
 2. TOML を書く。複合表記は形をそのまま `pattern` に書き `parts` で列に割り当てる。形が複数ある列は `[[field.case]]`。正規表現（`match` / `extract` / `sub`）は TOML の**リテラル文字列 `'...'`**で書く（`"\d"` は構文エラー）
 3. 代表的な値を `[[test]]` にする（`try ... --as-test` の出力を、値を確認してから貼る）
 4. `check -c R IN --format json --idempotent` → `config_errors` / `input_problems` / `lint` / `tests.failures` を直す
@@ -232,6 +242,36 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 8. 難しい値は `try --field 列 値 --format json` で `trace` を見る（case 形式は最初の stage が `case`）
 9. 本番の列構成が固まったら `lock`
 10. 完了条件: `provenance.unused == []`、保留は人が判断するまで残してよい（`provenance.counts.hold` を報告する）、`counts.error == 0`（残すと決めた問題を除く）、`tests.failed == 0`、`verification.ok`、`not_idempotent == []`、`header.drift` が null か changed=false
+
+## 6a. 人へ返すもの
+ルールは、エラーが 0 になっただけでは完成ではない。**値の意味はデータだけでは決まらない**ので、決めた人が分かる形で返す。
+
+**判断カード** — データだけでは決められない意味の判断。多くて5枚、影響の大きい順。代表例: 別の書き方が同じものを指すか（`ステンレス` は `SUS304` か）、単位の無い値を何とみなすか（`default_unit`）、`draft` が「似ている表記」としてまとめた組、分けた数値の列名（`_n1` など）、`-` や `なし` を空とみなすか、誤記か本当の値か。tenugui でできることだけを選択肢にする。
+```
+Q1. 材質「ステンレス」は SUS304 と同じですか
+事実:     「ステンレス」1件（行 A-004）。ほかは SUS304 が3件、SUS316 が1件
+仮の扱い: 別物として、そのまま残した（ルールにもそう書いてある）
+選択肢:   A) 仮のまま → 値は「ステンレス」、C121 の警告が残る
+          B) SUS304 とみなす → 同義語表に足す。SUS316 だったときは間違いになる
+          C) 保留にする → 変換せず、修正依頼リストに載せて設計者に確認する
+おすすめ: C
+返信例:   「全部おすすめで」「Q1=B」
+```
+- 返事が来るまでは、**値を変えないほう**を仮の扱いにして進める。仮に決めたことは、TOML のコメント（`# 仮: … Q1`）とカードの**両方**に残す
+- 意味の判断を、聞かずに `synonyms` の別名や `[[correct]]` にしない。文字の違いだけ（大小・全角半角・空白・ハイフン）は判断ではないので聞かない
+- エラーや警告を減らす目的で、`on_unknown = "keep"`、`rare_shape = 0`、`null_values` を足さない
+
+**完了の報告** — 短く。数は convert の JSON から写す。
+```
+変換:       120 行。変わった値 340
+残った問題: エラー 0 / 警告 2（C131 が1件で、値は正しい。もう1件は下の保留）
+保留:       1（Q1）
+未使用の訂正: 0
+仮に置いた判断: Q1 / Q2
+確かめたこと: check OK、[[test]] 8/8、変換前後チェック OK
+出力:       tenugui_out/in_tenugui.csv と .html（人が見るのは .html）
+```
+対応: 行 = `rows`、変わった値 = `changed_cells`、問題 = `counts`、保留 = `provenance.counts.hold`、未使用の訂正 = `provenance.unused`、前後チェック = `verification.ok`。
 
 ## 6b. 「A,B,CならA」
 - 値の統一（B・C も A）: `[synonyms.g]` に `"A" = ["B", "C"]`、field に `synonyms = "g"`。突合は完全一致（NFKC・大小無視・空白と `-_・` を除去）。部分一致はしない。表に無い値は `on_unknown`（warn/keep/error）

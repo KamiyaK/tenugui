@@ -109,3 +109,9 @@ def test_trace_stages_are_documented():
 def test_sections_are_in_order():
     nums = [n for n, _ in guide.toc(DOC)]
     assert nums == sorted(nums, key=lambda n: (int(re.match(r"\d+", n).group()), n))
+
+
+def test_reading_order_points_to_real_sections():
+    table = DOC.split("| 作業 | 読む章", 1)[1].split("\n\n", 1)[0]
+    refs = {n for cell in re.findall(r"^\|[^|]*\|(.*)\|$", table, re.M) for n in re.findall(r"(?<![\w`])(\d[a-z]?\d?)(?!\w)", cell)}
+    assert refs and refs <= {n for n, _ in guide.toc(DOC)}
