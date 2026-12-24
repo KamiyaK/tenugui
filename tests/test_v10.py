@@ -106,7 +106,7 @@ def test_ui_builds_and_buttons_run_with_fake_tkinter(work, monkeypatch):
     v_out.set(str(work / "tenugui_out" / "in_tenugui.csv"))
     v_col.set("len")
     v_val.set("330±15mm")
-    for name in ("形を集計", "集計する", "検証", "変換", "レポートを開く", "試す", "入力CSVから例を入れる", "見る",
+    for name in ("形を集計", "集計する", "検証", "変換 (F5)", "レポートを開く", "試す", "入力CSVから例を入れる", "見る",
                  "出力CSVを読み直して検証"):
         assert name in buttons, name
         buttons[name]()

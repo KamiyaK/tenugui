@@ -17,6 +17,7 @@ tenugui ui                                        # 簡易UI
 tenugui convert in.csv -c rules.toml              # in.csv のあるフォルダの tenugui_out/ に 結果CSV・HTMLレポート・JSONレポート
 tenugui verify  in.csv out.csv -c rules.toml      # 変換前後の突き合わせ検証
 tenugui schema                                    # 設定の書き方（キー・型・preset・報告コード）
+tenugui agent-guide                               # AI（agent）向けの仕様書。入っている版と同じものが出る
 tenugui glossary -c rules.toml [in.csv]           # 用語対応表（正式名 ← 別名）。CSVを渡すと使われた件数つき
 ```
 
@@ -303,7 +304,7 @@ tenugui compare old_out.csv new_out.csv                        # 出力CSV同士
 - `lock`: 列構成を `*.lock.json` に記録し、以後 chozu 側の列の増減を C003 で警告
 - `survey` が表記ゆれ候補（exact / similar）と複合表記の例を出す。`draft` が実態からルールの下書きを作る（数字違いの型番は束ねない）
 - agent向け: `--format json`（check/convert/survey/try）、`try`（CSVなしで段階ごとの途中経過を見る）、`--fail-on`、問題ごとの `hint`、`AGENT_REFERENCE.md`
-- 簡易UI: `tenugui ui`（tkinter。検証・変換・問題一覧・変更・プレビュー・試し打ち）
+- 簡易UI: `tenugui ui`（tkinter。検証・変換・問題一覧・変更・プレビュー・試し打ち）。`F1` でキーの一覧（`F5` 変換、`Ctrl+C` 表をコピー など）
 
 ## 方針（決めたこと）
 - 換算できるのは単位表にある同一次元だけ。未定義の単位・次元違い・数値で読めない値は **黙って通さず** 変換レポートに出す

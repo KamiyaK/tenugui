@@ -4,10 +4,11 @@
 """
 from __future__ import annotations
 
+import os
 import traceback
 from pathlib import Path
 
-from . import __version__
+from . import __version__, settings
 from .analysis import (SHAPE_HEADER, convert_to_files, draft_toml, header_drift, lint, run_tests, shape_table,
                        suggest, try_row, verify_files)
 from .cli import default_out_dir, resolve_output
@@ -15,6 +16,17 @@ from .export import export_tables
 from .core import ConfigError, check_header, config_from_dict, load_config, read_csv, uniquify
 
 PREVIEW_ROWS = 200
+# キー操作。chozu の画面と同じキーは同じ意味にする（F5 = 主な作業、Ctrl+O = ファイルを選ぶ、Ctrl+C = 表をコピー、F1 = 一覧）
+KEY_HELP = ["F5  …  変換", "Ctrl+O  …  入力CSVを選ぶ",
+            "Ctrl+C  …  表示中のタブの表をコピー（Excel に貼れます。入力欄や、文字を選んでいるときは、その文字のコピー）",
+            "Tab  …  次の欄・ボタンへ", "F1  …  この一覧"]
+
+
+def to_tsv(tables: list) -> str:
+    """表を、Excel にそのまま貼れるタブ区切りにする。セルの中のタブや改行は空白にする（列や行がずれるため）。"""
+    def cell(v) -> str:
+        return " ".join(str(v).splitlines()).replace("\t", " ")
+    return "\n\n".join("\n".join("\t".join(map(cell, r)) for r in (cols, *rows)) for _, cols, rows in tables if rows)
 
 
 class Model:
@@ -32,6 +44,7 @@ class Model:
         self.out_path = self.out_dir = self.html_path = ""
         self.groups: list[dict] = []        # 問題の内訳 + 修正案
         self.coverage: list[dict] = []      # 書式の内訳（case 形式の列）
+        self.written: dict[str, tuple[str, int]] = {}   # この画面で書いたファイル -> (入力CSV, 更新時刻)
 
     def load(self, csv_path: str, toml_path: str) -> None:
         self.cfg = load_config(toml_path) if toml_path else config_from_dict({"schema_version": 1})
@@ -58,6 +71,29 @@ class Model:
     def default_output(self, csv_path: str) -> str:
         return str(default_out_dir(csv_path) / f"{Path(csv_path).stem}_tenugui.csv")
 
+    def overwrites(self, csv_path: str, out_path: str) -> list[str]:
+        """変換すると上書きされる、この画面で書いたのではないファイルの名前。
+
+        同じ入力から書き出して、その後だれも触っていないものは入れない。ルールを直しては変換し直すたびに
+        確認すると、読まずに「はい」を押すようになるため。"""
+        out = Path(out_path)
+        found = []
+        for p in (out, out.with_suffix(".html"), out.with_suffix(".json"), out.with_name(out.stem + "_fix.csv")):
+            try:
+                now = p.stat().st_mtime_ns
+            except OSError:
+                continue
+            if self.written.get(os.path.abspath(p)) != (os.path.abspath(csv_path), now):
+                found.append(p.name)
+        return found
+
+    def _note_written(self, csv_path: str, files: dict) -> None:
+        for p in files.values():
+            try:
+                self.written[os.path.abspath(p)] = (os.path.abspath(csv_path), os.stat(p).st_mtime_ns)
+            except (OSError, TypeError):
+                pass
+
     def convert(self, csv_path: str, toml_path: str, out_path: str, verify: bool = False,
                 plain_html: bool = False) -> list[str]:
         self.load(csv_path, toml_path)
@@ -69,6 +105,7 @@ class Model:
                              [("設定ファイル", toml_path)] if toml_path else None)
         r = convert_to_files(self.cfg, toml_path, csv_path, self.header, self.rows, out, verify=verify,
                              command="tenugui ui", plain_html=plain_html)
+        self._note_written(csv_path, r["files"])
         self.out_header, self.out_rows = r["out_header"], r["out_rows"]
         self.issues, self.changes, self.verification = r["idicts"], r["changes"], r["verification"]
         self.out_path, self.out_dir, self.html_path = str(out), str(out.parent), r["files"]["html"]
@@ -174,17 +211,23 @@ def main() -> int:
     root.geometry("1100x720")
 
     v_in, v_toml, v_out = tk.StringVar(), tk.StringVar(), tk.StringVar()
-    v_verify = tk.BooleanVar(value=True)
-    v_plain = tk.BooleanVar(value=False)
+    opts = settings.load()["options"]
+    v_verify = tk.BooleanVar(value=opts.get("verify", True))
+    v_plain = tk.BooleanVar(value=opts.get("plain_html", False))
     v_filter = tk.StringVar(value="すべて")
-    v_allcols = tk.BooleanVar(value=False)
+    v_allcols = tk.BooleanVar(value=opts.get("all_columns", False))
 
     top = ttk.Frame(root, padding=6)
     top.pack(fill="x")
 
     def row(r: int, label: str, var: tk.StringVar, browse):
         ttk.Label(top, text=label, width=10).grid(row=r, column=0, sticky="w")
-        ttk.Entry(top, textvariable=var).grid(row=r, column=1, sticky="ew", padx=4, pady=1)
+        if var is v_toml:                 # 最近使ったルールTOMLを選べる
+            w = ttk.Combobox(top, textvariable=var)
+            w.configure(postcommand=lambda: w.configure(values=settings.recent_existing()))
+        else:
+            w = ttk.Entry(top, textvariable=var)
+        w.grid(row=r, column=1, sticky="ew", padx=4, pady=1)
         ttk.Button(top, text="参照", command=browse).grid(row=r, column=2)
 
     top.columnconfigure(1, weight=1)
@@ -213,6 +256,8 @@ def main() -> int:
 
     bar = ttk.Frame(root, padding=(6, 0))
     bar.pack(fill="x")
+    obar = ttk.Frame(root, padding=(6, 2))          # チェックボックスは2段目（1段だと、狭い画面で右のボタンが切れる）
+    obar.pack(fill="x")
 
     nb = ttk.Notebook(root)
     nb.pack(fill="both", expand=True, padx=6, pady=6)
@@ -465,6 +510,13 @@ def main() -> int:
     def refresh_cols():
         cb_col.configure(values=m.source_columns())
 
+    def remember():
+        """今のチェックボックスと、読めたルールTOMLを覚える。"""
+        settings.update(options={"verify": bool(v_verify.get()), "plain_html": bool(v_plain.get()),
+                                 "all_columns": bool(v_allcols.get())})
+        if v_toml.get() and Path(v_toml.get()).is_file():
+            settings.add_recent(v_toml.get())
+
     def do_check():
         say(m.check(v_in.get(), v_toml.get()))
         refresh_cols()
@@ -474,6 +526,12 @@ def main() -> int:
         if not v_out.get():
             messagebox.showwarning("Tenugui", "出力CSVを指定してください")
             return
+        found = m.overwrites(v_in.get(), v_out.get())
+        if found and not messagebox.askyesno(
+                "Tenugui", "前の結果を上書きします。よろしいですか？\n\n" + "\n".join(f"  {n}" for n in found)
+                + f"\n\nフォルダ: {Path(v_out.get()).parent}", icon="warning", default="no"):
+            return
+        remember()
         lines = m.convert(v_in.get(), v_toml.get(), v_out.get(), v_verify.get(), v_plain.get())
         say(lines)
         fill_issues()
@@ -512,10 +570,10 @@ def main() -> int:
 
     ttk.Button(bar, text="形を集計", command=guarded(do_shapes)).pack(side="left", padx=2)
     ttk.Button(bar, text="検証", command=guarded(do_check)).pack(side="left", padx=2)
-    ttk.Button(bar, text="変換", command=guarded(do_convert)).pack(side="left", padx=2)
+    ttk.Button(bar, text="変換 (F5)", command=guarded(do_convert)).pack(side="left", padx=2)
     ttk.Button(bar, text="下書きを作る", command=guarded(do_draft)).pack(side="left", padx=2)
-    ttk.Checkbutton(bar, text="再実行の安定性も確認", variable=v_verify).pack(side="left", padx=10)
-    ttk.Checkbutton(bar, text="HTMLを圧縮しない", variable=v_plain).pack(side="left")
+    ttk.Checkbutton(obar, text="再実行の安定性も確認", variable=v_verify).pack(side="left", padx=(2, 10))
+    ttk.Checkbutton(obar, text="HTMLを圧縮しない", variable=v_plain).pack(side="left")
 
     def open_out_dir():
         d = m.out_dir or (str(default_out_dir(v_in.get())) if v_in.get() else "")
@@ -570,6 +628,42 @@ def main() -> int:
             return
         messagebox.showinfo("Tenugui", "書き出しました:\n" + "\n".join(map(str, files)))
 
+    def do_copy():
+        """表示中のタブの表をクリップボードへ。Excel に貼れるタブ区切り。"""
+        name, tables = tab_tables()
+        text = to_tsv(tables)
+        if text:
+            root.clipboard_clear()
+            root.clipboard_append(text)
+        btn_copy.configure(text="コピーしました" if text else "表がありません")
+        root.after(1500, lambda: btn_copy.configure(text="コピー (Ctrl+C)"))
+
+    def on_copy(event):
+        """入力欄や、文字を選んである欄では、ふつうの Ctrl+C に任せる。"""
+        try:
+            cls = event.widget.winfo_class()
+            if cls in ("Entry", "TEntry", "TCombobox") or (cls == "Text" and event.widget.tag_ranges("sel")):
+                return None
+        except (AttributeError, tk.TclError):
+            return None
+        do_copy()
+        return "break"
+
+    def key(fn):
+        def run(_event=None):
+            fn()
+            return "break"
+        return run
+
+    root.bind("<F5>", key(guarded(do_convert)))
+    root.bind("<F1>", key(lambda: messagebox.showinfo("キーの一覧", "\n".join(KEY_HELP))))
+    for seq in ("<Control-o>", "<Control-O>"):           # Caps Lock が入っていると大文字で届く
+        root.bind(seq, key(pick_in))
+    for seq in ("<Control-c>", "<Control-C>"):
+        root.bind(seq, on_copy)
+
+    btn_copy = ttk.Button(bar, text="コピー (Ctrl+C)", width=16, command=do_copy)
+    btn_copy.pack(side="right", padx=2)
     ttk.Button(bar, text="出力フォルダを開く", command=open_out_dir).pack(side="right", padx=2)
     ttk.Button(bar, text="表示中のタブを書き出す", command=do_export).pack(side="right", padx=2)
     ttk.Button(bar, text="レポートを開く", command=open_report).pack(side="right", padx=2)
@@ -580,7 +674,7 @@ def main() -> int:
          "4. 「検証」→「変換」。問題は「内訳と修正案」タブに種類ごとにまとまり、行を選ぶと直し方の案が出ます",
          "5. 「レポートを開く」で、色付きのHTMLレポートをブラウザで見られます",
          "6. 値の調整は「試し打ち」タブで1つずつ",
-         "", "設定の書き方: コマンドで tenugui schema"])
+         "", "キーの一覧: F1", "設定の書き方: コマンドで tenugui schema"])
     root.mainloop()
     return 0
 
