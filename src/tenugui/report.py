@@ -305,8 +305,10 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
     c = rep["counts"]
     ver = rep["verification"]
     s = ver["summary"]
+    ie = rep.get("input_encoding")
+    enc = f"（文字コード: {ie['encoding']}" + "".join(f"。{n}" for n in ie["notes"]) + "）" if ie else ""
     P: list[str] = []
-    P.append(f"<h1>Tenugui 変換レポート</h1><div class='meta'>入力: {_e(rep['input'])}<br>設定: {_e(rep['config'])}"
+    P.append(f"<h1>Tenugui 変換レポート</h1><div class='meta'>入力: {_e(rep['input'])}{_e(enc)}<br>設定: {_e(rep['config'])}"
              f"（sha {_e(rep['config_sha'])}）<br>{_e(rep['time'])} / tenugui {_e(rep['version'])}</div>")
     P.append("<div class='cards'>"
              f"<div class='card'><b>{rep['rows']}</b><span>行</span></div>"

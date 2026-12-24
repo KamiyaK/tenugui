@@ -19,7 +19,7 @@ from .analysis import (SHAPE_HEADER, case_coverage, compare_outputs, convert_to_
                        lock_path, output_files, run_tests, suggest, survey_full, survey_overview, as_test_block, try_row,
                        verify_before_after, verify_files, write_lock, write_log)
 from .core import (ConfigError, check_header, config_from_dict, convert_rows, did_you_mean, load_config,
-                   read_csv, uniquify, write_csv, write_report)
+                   read_csv, read_input, uniquify, write_csv, write_report)
 from .corrections import KIND_LABEL, Provenance, corrections_path, key_notes
 from .export import export_tables
 
@@ -39,6 +39,12 @@ def _json(obj: dict) -> None:
     print(json.dumps(obj, ensure_ascii=False))
 
 
+def _note_encoding(enc) -> None:
+    """UTF-8 以外で読んだとき・注意があるときだけ、標準エラーに出す（標準出力は結果だけにする）。"""
+    if enc is not None and (enc.notes or not enc.encoding.lower().replace("_", "-").startswith("utf-8")):
+        print(enc.line(), file=sys.stderr)
+
+
 def _failing(fail_on: str, errors: int, warnings: int, holds: int = 0) -> bool:
     """hold = エラーか、保留（判断待ちで変換していない値）が1つでもあれば該当。"""
     return ((fail_on in ("error", "hold") and errors > 0) or (fail_on == "hold" and holds > 0)
@@ -55,9 +61,9 @@ def _where(msg: str) -> dict:
 # ---------------------------------------------------------------- check
 def cmd_check(args) -> int:
     cfg = _load(args)
-    probs, dups, drift, idem = [], [], None, []
+    probs, dups, drift, idem, enc = [], [], None, [], None
     if args.input:
-        header, rows = read_csv(args.input, cfg.encoding_in)
+        header, rows, enc = read_input(args.input, cfg)
         uh, dups = uniquify(header)
         probs = check_header(cfg, uh)
         drift = header_drift(args.config, header)
@@ -73,11 +79,13 @@ def cmd_check(args) -> int:
     nwarn = len(warns) + len(idem) + (1 if drift and drift["changed"] else 0)
     bad = _failing(args.fail_on, errors, nwarn)
     if args.format == "json":
-        _json({"schema": SCHEMA.format("check"), "ok": not bad, "fields": len(cfg.fields),
+        _json({"schema": SCHEMA.format("check"), "ok": not bad, "input_encoding": enc.as_dict() if enc else None, "fields": len(cfg.fields),
                "derives": len(cfg.derives), "corrections": _cor_info(cfg), "input_problems": probs, "lint": warns,
                "duplicate_columns": dups, "header_drift": drift, "not_idempotent": idem, "tests": tests})
     else:
         print(f"設定OK: field {len(cfg.fields)} 件 / derive {len(cfg.derives)} 件")
+        if enc:
+            print(enc.line())
         ci = _cor_info(cfg)
         if ci:
             print(f"訂正ファイル: {ci['file']}（訂正 {ci['correct']} 件 / 保留 {ci['hold']} 件）")
@@ -233,12 +241,12 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
                  taken: set[str] | None = None) -> tuple[int, dict, list[str]]:
     """1ファイルを変換。戻り値 (終了コード, JSON用の辞書, 人向けの表示行)。
     taken は一括変換でこれまでに使った出力名。同じ名前になるときは _2, _3 を付けて、先の結果を上書きしない。"""
-    header, rows = read_csv(input_path, cfg.encoding_in)
+    header, rows, enc = read_input(input_path, cfg)
     uh, dups = uniquify(header)
     probs = check_header(cfg, uh)
     if probs:
         return 2, {"schema": SCHEMA.format("convert"), "ok": False, "input": input_path,
-                   "input_problems": probs}, [f"NG {x}" for x in probs]
+                   "input_encoding": enc.as_dict(), "input_problems": probs}, [enc.line(), *(f"NG {x}" for x in probs)]
     out = resolve_output(input_path, args.output, args.out_dir, args.timestamp, protected_files(args))
     renamed = ""
     if taken is not None:
@@ -252,7 +260,7 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
     r = convert_to_files(cfg, args.config, input_path, header, rows, out, no_diff=args.no_diff,
                          verify=args.verify, command="tenugui " + " ".join(sys.argv[1:]),
                          detail_files=args.detail_files, report_unused=not batch,
-                         plain_html=args.plain_html)
+                         plain_html=args.plain_html, input_encoding=enc.as_dict())
     out_rows, changes, ver, idem = r["out_rows"], r["changes"], r["verification"], r["not_idempotent"]
     drift, files = r["drift"], r["files"]
     e, w = r["errors"], r["warnings"]
@@ -263,7 +271,8 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
                    pv["counts"]["hold"])
     idicts, groups, cover = r["idicts"], r["groups"], r["coverage"]
     shown = idicts if args.max_issues < 0 else idicts[:args.max_issues]
-    j = {"schema": SCHEMA.format("convert"), "ok": not bad, "input": input_path, "rows": len(out_rows),
+    j = {"schema": SCHEMA.format("convert"), "ok": not bad, "input": input_path, "input_encoding": enc.as_dict(),
+         "rows": len(out_rows),
          "counts": {"error": e, "warning": w}, "files": files,
          "issue_groups": groups, "case_coverage": cover,
          "issues": shown, "issues_truncated": len(shown) < len(idicts),
@@ -278,6 +287,7 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
     L = [f"注意: 列名 {d!r} が重複していたため #2, #3... を付けました" for d in dups]
     if renamed:
         L.append(renamed)
+    L.append(enc.line())
     L += [f"{len(out_rows)} 行を変換 → {files['output']}", f"エラー {e} 件 / 警告 {w} 件"]
     L += _group_lines(groups)
     L += [f"  書式の内訳 {c['column']}: " + " / ".join(f"{x['label']} {x['count']}件" for x in c["cases"])
@@ -369,10 +379,11 @@ def _say_skipped(args) -> None:
 def cmd_verify(args) -> int:
     """入力CSVと出力CSV（ディスク上）を突き合わせて検証する。"""
     cfg = _load(args)
-    header, rows = read_csv(args.input, cfg.encoding_in)
+    header, rows, enc = read_input(args.input, cfg)
+    _note_encoding(enc)
     ver = verify_files(cfg, header, rows, args.output_csv)
     if args.format == "json":
-        _json({"schema": SCHEMA.format("verify"), **ver})
+        _json({"schema": SCHEMA.format("verify"), "input_encoding": enc.as_dict(), **ver})
     else:
         s = ver["summary"]
         print(f"変換前後チェック: {'OK' if ver['ok'] else 'NG'}  行 {s['rows_in']}→{s['rows_out']} / "
@@ -385,7 +396,8 @@ def cmd_verify(args) -> int:
 # ---------------------------------------------------------------- survey / draft / try / lock
 def cmd_survey(args) -> int:
     cfg = _cfg(args)
-    header, rows = read_csv(args.input, cfg.encoding_in)
+    header, rows, enc = read_input(args.input, cfg, args.column or ())
+    _note_encoding(enc)
     if args.output:
         if args.column:
             print("survey -o は概況（-k なし）だけで使えます", file=sys.stderr)
@@ -402,7 +414,7 @@ def cmd_survey(args) -> int:
         if not args.all:
             ov = [o for o in ov if o["shape_count"] > 1 and any("#" in x["shape"] for x in o["shapes"])]
         if args.format == "json":
-            _json({"schema": SCHEMA.format("survey_overview"), "rows": len(rows), "columns": ov})
+            _json({"schema": SCHEMA.format("survey_overview"), "input_encoding": enc.as_dict(), "rows": len(rows), "columns": ov})
             return 0
         print(f"{len(rows)} 行。" + ("全列" if args.all else "数値を含み、形が2種類以上ある列（ばらつきのある列）") + f": {len(ov)} 列")
         for o in ov:
@@ -418,7 +430,7 @@ def cmd_survey(args) -> int:
         raise ConfigError([f"入力に列 {c!r} がありません{did_you_mean(c, uh)}" for c in bad])
     res = [survey_full(cfg, header, rows, c, args.top) for c in args.column]
     if args.format == "json":
-        _json({"schema": SCHEMA.format("survey"), "columns": [
+        _json({"schema": SCHEMA.format("survey"), "input_encoding": enc.as_dict(), "columns": [
             {**r, "top_values": [{"value": v, "count": n} for v, n in r["top_values"]]} for r in res]})
         return 0
     for s in res:
@@ -437,7 +449,8 @@ def cmd_survey(args) -> int:
 
 def cmd_draft(args) -> int:
     cfg = _cfg(args)
-    header, rows = read_csv(args.input, cfg.encoding_in)
+    header, rows, enc = read_input(args.input, cfg)
+    _note_encoding(enc)
     text = draft_toml(cfg, header, rows)
     if args.stdout:
         print(text)
@@ -501,17 +514,18 @@ def cmd_test(args) -> int:
 
 def cmd_suggest(args) -> int:
     cfg = _load(args)
-    header, rows = read_csv(args.input, cfg.encoding_in)
+    header, rows, enc = read_input(args.input, cfg)
     uh, _ = uniquify(header)
     probs = check_header(cfg, uh)
     if probs:
         raise ConfigError(probs)
+    _note_encoding(enc)
     groups = suggest(cfg, header, rows)
     total = len(groups)
     if args.max_groups >= 0:
         groups = groups[:args.max_groups]
     if args.format == "json":
-        _json({"schema": SCHEMA.format("suggest"), "rows": len(rows), "groups": groups,
+        _json({"schema": SCHEMA.format("suggest"), "input_encoding": enc.as_dict(), "rows": len(rows), "groups": groups,
                "groups_truncated": len(groups) < total})
         return 0
     if not groups:
@@ -531,7 +545,8 @@ def cmd_suggest(args) -> int:
 def cmd_impact(args) -> int:
     new = _load(args)
     base = load_config(args.base)
-    header, rows = read_csv(args.input, new.encoding_in)
+    header, rows, enc = read_input(args.input, new)
+    _note_encoding(enc)
     uh, _ = uniquify(header)
     probs = check_header(new, uh) + [f"(base) {x}" for x in check_header(base, uh)]
     if probs:
@@ -580,12 +595,13 @@ def cmd_glossary(args) -> int:
             cols[fr.synonyms].append(fr.src)
     rows_n = None
     if args.input:
-        header, rows = read_csv(args.input, cfg.encoding_in)
+        header, rows, enc = read_input(args.input, cfg)
         probs = check_header(cfg, uniquify(header)[0])
         if probs:
             raise ConfigError(probs)
         prov = Provenance()
         convert_rows(cfg, header, rows, prov)
+        _note_encoding(enc)
         rows_n = len(rows)
         for (sname, canon, variant), n in prov.syn.items():
             used.setdefault((sname, canon), {})[variant] = n
@@ -634,7 +650,8 @@ def cmd_schema(args) -> int:
 
 def cmd_lock(args) -> int:
     cfg = _load(args)
-    header, _ = read_csv(args.input, cfg.encoding_in)
+    header, _, enc = read_input(args.input, cfg)
+    _note_encoding(enc)
     p = write_lock(args.config, header)
     print(f"列構成を記録しました → {p}（次回から列の増減を検知します）")
     return 0
@@ -806,7 +823,7 @@ def main(argv: list[str] | None = None) -> int:
         return args.fn(args)
     except (OSError, UnicodeError) as e:
         msg = (f"ファイルを開けません: {e}" if isinstance(e, OSError) else
-               f"文字コードが合いません: {e}（[settings] encoding_in = \"cp932\" などを指定します）")
+               f"文字コードが合いません: {e}（[settings] の encoding_in が違うようです。書かなければ自動で見分けます）")
         if getattr(args, "format", "text") == "json":
             _json({"schema": SCHEMA.format("error"), "ok": False, "config_errors": [{"where": "", "message": msg}]})
         else:

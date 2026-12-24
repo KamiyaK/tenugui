@@ -13,9 +13,11 @@ from .analysis import (SHAPE_HEADER, convert_to_files, draft_toml, header_drift,
                        suggest, try_row, verify_files)
 from .cli import default_out_dir, resolve_output
 from .export import export_tables
-from .core import ConfigError, check_header, config_from_dict, load_config, read_csv, uniquify
+from .core import ConfigError, check_header, config_from_dict, load_config, read_input, uniquify
 
 PREVIEW_ROWS = 200
+# 「文字コード」の選択肢 -> read_input に渡す値。自動 = ルールの設定どおり（書いていなければ自動判定）
+ENCODINGS = {"自動": None, "UTF-8": "utf-8-sig", "Shift_JIS（cp932）": "cp932", "EUC-JP": "euc_jp", "UTF-16": "utf-16"}
 # キー操作。chozu の画面と同じキーは同じ意味にする（F5 = 主な作業、Ctrl+O = ファイルを選ぶ、Ctrl+C = 表をコピー、F1 = 一覧）
 KEY_HELP = ["F5  …  変換", "Ctrl+O  …  入力CSVを選ぶ",
             "Ctrl+C  …  表示中のタブの表をコピー（Excel に貼れます。入力欄や、文字を選んでいるときは、その文字のコピー）",
@@ -34,6 +36,8 @@ class Model:
 
     def __init__(self) -> None:
         self.cfg = None
+        self.encoding: str | None = None    # 画面で選んだ文字コード。None = ルールの設定どおり
+        self.input_encoding = None          # 実際にどう読んだか
         self.header: list[str] = []
         self.rows: list[list[str]] = []
         self.out_header: list[str] = []
@@ -48,12 +52,12 @@ class Model:
 
     def load(self, csv_path: str, toml_path: str) -> None:
         self.cfg = load_config(toml_path) if toml_path else config_from_dict({"schema_version": 1})
-        self.header, self.rows = read_csv(csv_path, self.cfg.encoding_in)
+        self.header, self.rows, self.input_encoding = read_input(csv_path, self.cfg, encoding=self.encoding)
 
     def check(self, csv_path: str, toml_path: str) -> list[str]:
         self.load(csv_path, toml_path)
         uh, dups = uniquify(self.header)
-        lines = [f"設定OK: field {len(self.cfg.fields)} 件 / derive {len(self.cfg.derives)} 件"]
+        lines = [f"設定OK: field {len(self.cfg.fields)} 件 / derive {len(self.cfg.derives)} 件", self.input_encoding.line()]
         lines += [f"NG {p}" for p in check_header(self.cfg, uh)]
         t = run_tests(self.cfg)
         if t["total"]:
@@ -104,7 +108,8 @@ class Model:
         out = resolve_output(csv_path, out_path or None, None, False,   # tenugui_out/ が無ければ作る
                              [("設定ファイル", toml_path)] if toml_path else None)
         r = convert_to_files(self.cfg, toml_path, csv_path, self.header, self.rows, out, verify=verify,
-                             command="tenugui ui", plain_html=plain_html)
+                             command="tenugui ui", plain_html=plain_html,
+                             input_encoding=self.input_encoding.as_dict())
         self._note_written(csv_path, r["files"])
         self.out_header, self.out_rows = r["out_header"], r["out_rows"]
         self.issues, self.changes, self.verification = r["idicts"], r["changes"], r["verification"]
@@ -128,7 +133,8 @@ class Model:
                  f"値が変わったセル {len(self.changes)} 件（「変更」タブ）",
                  f"変換前後チェック: {'OK' if self.verification['ok'] else 'NG'}"
                  f"（違反 {s['violations']} / 欠落 {s['lost_cells']}）→「前後チェック」タブ",
-                 f"出力フォルダ: {self.out_dir}（変換結果CSV・HTMLレポート・JSONレポート）"]
+                 f"出力フォルダ: {self.out_dir}（変換結果CSV・HTMLレポート・JSONレポート）",
+                 "入力の" + self.input_encoding.line()]
         lines += [f"書式の内訳 {c['column']}: " + " / ".join(f"{x['label']} {x['count']}件" for x in c["cases"])
                   + f" / 不一致 {c['unmatched']}件" for c in self.coverage]
         for b in r["not_idempotent"]:
@@ -424,7 +430,9 @@ def main() -> int:
                 if not v_in.get():
                     messagebox.showwarning("Tenugui", "入力CSVを指定してください")
                     return
+                m.input_encoding = None
                 fn()
+                show_encoding()
             except ConfigError as e:
                 say(["エラー:"] + [f"  - {p}" for p in e.problems])
                 nb.select(tab_log)
@@ -574,6 +582,23 @@ def main() -> int:
     ttk.Button(bar, text="下書きを作る", command=guarded(do_draft)).pack(side="left", padx=2)
     ttk.Checkbutton(obar, text="再実行の安定性も確認", variable=v_verify).pack(side="left", padx=(2, 10))
     ttk.Checkbutton(obar, text="HTMLを圧縮しない", variable=v_plain).pack(side="left")
+    v_enc, v_enc_result = tk.StringVar(value="自動"), tk.StringVar(value="")
+    ttk.Label(obar, text="入力の文字コード:").pack(side="left", padx=(16, 4))
+    cb_enc = ttk.Combobox(obar, textvariable=v_enc, values=list(ENCODINGS), state="readonly", width=18)
+    cb_enc.pack(side="left")
+    ttk.Label(obar, textvariable=v_enc_result, foreground="gray").pack(side="left", padx=6)
+
+    def pick_encoding(*_):
+        m.encoding = ENCODINGS[v_enc.get()]
+        v_enc_result.set("")
+
+    def show_encoding():
+        """どう読んだかを、選ぶ欄の横に出す。"""
+        v_enc_result.set("→ " + m.input_encoding.line().removeprefix("文字コード: ").split("。")[0] if m.input_encoding else "")
+
+    cb_enc.bind("<<ComboboxSelected>>", pick_encoding)
+    # 別の CSV を選んだら自動に戻す（前のファイルのために選んだ文字コードで、次のファイルを読まない）
+    v_in.trace_add("write", lambda *_: (v_enc.set("自動"), pick_encoding()))
 
     def open_out_dir():
         d = m.out_dir or (str(default_out_dir(v_in.get())) if v_in.get() else "")

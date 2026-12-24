@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import codecs
 import csv
+import io
 import difflib
 import hashlib
 import json
@@ -15,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable
 
+from .encoding import EncodingUndecided, InputEncoding, decode
 from .corrections import Corrections, Provenance, corrections_path, is_merged, parse_corrections, read_corrections, row_name
 from .expr import Expr, ExprError, compile_expr
 from .units import (UnitError, UnitTable, fold_key, format_decimal, squash_ws,
@@ -254,7 +256,7 @@ class Config:
     fields: list[FieldRule]
     derives: list[DeriveRule]
     synonyms: dict[str, dict[str, str]]  # set名 -> {fold_key(variant): canonical}
-    encoding_in: str = "utf-8-sig"
+    encoding_in: str = "auto"                 # auto = 自動判定（encoding.py）
     encoding_out: str = "utf-8-sig"
     passthrough: bool = True
     keep: list[str] = field(default_factory=list)
@@ -772,6 +774,8 @@ def _config_from_dict(raw: dict, corrections: dict | None = None) -> Config:
         except re.error as e:
             p.append(f"[settings] ignore_columns の正規表現が不正: {pat!r} ({e})")
     for key in ("encoding_in", "encoding_out"):
+        if key == "encoding_in" and str(st.get(key)).lower() == "auto":
+            continue
         if isinstance(st.get(key), str):
             try:
                 codecs.lookup(st[key])
@@ -939,7 +943,7 @@ def _config_from_dict(raw: dict, corrections: dict | None = None) -> Config:
     if p:
         raise ConfigError(p)
     return Config(user_codes=user_codes, ignore_columns=ignore_columns, corrections=cor, synonym_tables=synonym_tables, null_keys=frozenset(null_key(x) for x in nulls), rare_shape=float(rare), tests=tests, units=units, fields=fields, derives=derives, synonyms=synonyms,
-                  encoding_in=st.get("encoding_in", "utf-8-sig"),
+                  encoding_in=st.get("encoding_in", "auto"),
                   encoding_out=st.get("encoding_out", "utf-8-sig"),
                   passthrough=bool(st.get("passthrough", True)),
                   keep=list(st.get("keep", [])), reserved=reserved, on_error=on_error)
@@ -1408,8 +1412,35 @@ def _rare_shape_issues(cfg: Config, seen_raw: dict, issues: list[Issue]) -> list
 MAX_FIELD_CHARS = 10_000_000
 
 
+def rule_columns(cfg: Config) -> list[str]:
+    """ルールと訂正に書いた入力の列名。文字コードが決められないとき、見出しと照らし合わせる。"""
+    return [*(f.src for f in cfg.fields), *(cfg.corrections.columns if cfg.corrections else [])]
+
+
+def read_input(path: str | Path, cfg: Config, columns: Iterable[str] = (),
+               encoding: str | None = None) -> tuple[list[str], list[list[str]], InputEncoding]:
+    """入力CSVを読む。戻り値 (ヘッダ, データ行, どの文字コードで読んだか)。encoding は画面で選んだとき。"""
+    try:
+        text, info = decode(Path(path).read_bytes(), encoding or cfg.encoding_in, [*rule_columns(cfg), *columns])
+    except EncodingUndecided as e:
+        raise ConfigError([f"{path}: {e}"]) from None
+    except UnicodeDecodeError as e:
+        raise ConfigError([f"{path}: 文字コードが合いません。{encoding or cfg.encoding_in} として読めないところがあります"
+                           f"（{e.start + 1} バイト目）。[settings] の encoding_in を消すと、自動で見分けます"]) from None
+    return (*_parse_csv(path, text), info)
+
+
 def read_csv(path: str | Path, encoding: str) -> tuple[list[str], list[list[str]]]:
-    """CSV を読む。戻り値 (ヘッダ, データ行)。行は1つも捨てない・足さない（空行を除く）。
+    """文字コードを決めて CSV を読む。中身の扱いは _parse_csv。"""
+    try:
+        text, _ = decode(Path(path).read_bytes(), encoding)
+    except EncodingUndecided as e:
+        raise ConfigError([f"{path}: {e}"]) from None
+    return _parse_csv(path, text)
+
+
+def _parse_csv(path: str | Path, text: str) -> tuple[list[str], list[list[str]]]:
+    """CSV の文字列を読む。戻り値 (ヘッダ, データ行)。行は1つも捨てない・足さない（空行を除く）。
 
     - 先頭にある「# 」で始まるコメント行（chozu の NG 一覧の `# chozu: ...`）だけ読み飛ばす。
       ヘッダより後ろの行は、# で始まっていてもデータ（シート名が #004 のことがある）
@@ -1418,8 +1449,7 @@ def read_csv(path: str | Path, encoding: str) -> tuple[list[str], list[list[str]
     """
     csv.field_size_limit(MAX_FIELD_CHARS)
     try:
-        with open(path, newline="", encoding=encoding) as f:
-            r = [x for x in csv.reader(f) if x]
+        r = [x for x in csv.reader(io.StringIO(text, newline="")) if x]
     except csv.Error as e:
         raise ConfigError([f"{path}: CSV として読めません（{e}）。1つのセルが大きすぎるか、引用符 \" が閉じていません"]) from None
     while r and r[0][0].startswith("# "):
