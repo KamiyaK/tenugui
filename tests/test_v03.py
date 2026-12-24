@@ -200,9 +200,11 @@ def test_cli_lock_then_drift_warning(files, capsys):
 
 
 def test_python_dash_m_works(files):
+    import tenugui
+    src = Path(tenugui.__file__).parents[1]        # いま試している tenugui（src/ でも、入れたパッケージでも）
     r = subprocess.run([sys.executable, "-m", "tenugui", "check", "-c", str(files / "r.toml")],
                        capture_output=True, encoding="utf-8",      # tenugui は環境によらず UTF-8 で出力する
-                       env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1] / "src")})
+                       env={**os.environ, "PYTHONPATH": str(src)})
     assert r.returncode == 0 and "設定OK" in r.stdout
 
 
