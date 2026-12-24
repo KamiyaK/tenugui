@@ -20,7 +20,7 @@ from .units import UnitError, UnitTable, fold_key, normalize_text, parse_quantit
 HINTS = {
     "C001": "入力CSVに無い列です。列名の綴り・chozu側の列名変更を確認し、field の src / vars を直す",
     "C002": "出力列名が既存列と衝突。out を別名にする",
-    "C101": "数値+単位として読めない。複合表記なら match/parts か extract/sub で数値部分だけ取り出す",
+    "C101": "数値+単位として読めない。1つの値に数値が複数あるなら pattern/parts で分け、使う数値だけ parts に書く",
     "C102": "単位が無い値。default_unit を指定するか、入力側に単位を付ける",
     "C103": "未定義の単位か次元違い。[units.*] / [unit_alias] に追加するか、to を見直す",
     "C104": "strip_units に無い単位。単位を換算するなら to、捨ててよいなら strip_units に足す",

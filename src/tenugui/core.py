@@ -1136,7 +1136,7 @@ def _apply_field(cfg: Config, fr: FieldRule, raw: str, nums: dict, rowctx: tuple
         nums[fr.out] = (None, None)
         try:
             if "*" in fr.strip_units:
-                num = parse_number(text)
+                num = parse_number(text, cfg.units)
             else:
                 num, unit = parse_quantity(text, cfg.units)
                 if unit is not None and unit not in fr.strip_units:

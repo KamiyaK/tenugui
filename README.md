@@ -263,7 +263,7 @@ tenugui compare old_out.csv new_out.csv                        # 出力CSV同士
   number_only = true
   strip_units = ["mm", "cm"]     # 330mm → 330、12cm → 12（120にはならない）。5V や 20% は C104
   ```
-  単位なしの値はそのまま通る。単位の表記ゆれは `[unit_alias]` が効く（`5ボルト` を V として許可できる）。`個` のような単位表に無い語も書ける。何でも捨てたいときだけ `strip_units = ["*"]` と明示する。`to`/`default_unit`/`unit_out`/`unit_label` とは併用不可
+  単位なしの値はそのまま通る。単位の表記ゆれは `[unit_alias]` が効く（`5ボルト` を V として許可できる）。`個` のような単位表に無い語も書ける。何でも捨てたいときだけ `strip_units = ["*"]` と明示する（`10/20` や `10±0.2` のように、後ろに別の数字が続く値はエラーになる）。`to`/`default_unit`/`unit_out`/`unit_label` とは併用不可
 - **元のデータを消す `drop_src = true`**: 分割・変換したあと元の列を出力から消す。`preset`/`match` の行にも、`out` を別名にした通常の field にも書ける
   ```toml
   [[field]]

@@ -41,7 +41,7 @@ def test_tolerance_range_unmatched_reported_once():
 
 @pytest.mark.parametrize("text,expect", [
     ("330mm", "330"), ("5ボルト", "5"), ("20%", "20"), ("1.25mm2", "1.25"), ("4(二重)", "4"),
-    ("1,200V", "1200"), ("３５㎜", "35"), ("−3.5mm", "-3.5"), ("10±0.2", "10"), ("100", "100"),
+    ("1,200V", "1200"), ("３５㎜", "35"), ("−3.5mm", "-3.5"), ("100", "100"),
 ])
 def test_number_only_forces_unit_removal_without_conversion(text, expect):
     r, issues = run(cfg(field=[{"src": "v", "number_only": True, "strip_units": ["*"]}]), text)

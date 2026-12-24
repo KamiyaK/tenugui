@@ -30,7 +30,7 @@
 `[unit_alias]` `"ミリ" = "mm"`
 `[synonyms.<名>]` `正規名 = [ゆれ...]`（突合は NFKC・大小無視・空白と `-_・` を除去）
 
-`[[field]]`（通常）`number_only`+`strip_units`(number_only=true のとき strip_units=[捨ててよい単位...] 必須。先頭の数値だけ取り、strip_units にある単位は換算せず捨てる。単位なしの値は通す。それ以外の単位は C104。`["*"]` は何でも捨てる。`to` `default_unit` `unit_out` `unit_label` とは併用不可) `src` `out`(=src: 置換 / ≠src: 元列の直後に追加) `drop_src` `required` `sub`=[[regex,repl],...] `synonyms` `on_unknown`(warn|keep|error) `extract`(group 1 を採用) `to` `default_unit` `unit_out`(strip|add) `unit_label` `decimals` `trim`
+`[[field]]`（通常）`number_only`+`strip_units`(number_only=true のとき strip_units=[捨ててよい単位...] 必須。先頭の数値だけ取り、strip_units にある単位は換算せず捨てる。単位なしの値は通す。それ以外の単位は C104。`["*"]` は何でも捨てるが、後ろに別の数字が続く値は C101。`to` `default_unit` `unit_out` `unit_label` とは併用不可) `src` `out`(=src: 置換 / ≠src: 元列の直後に追加) `drop_src` `required` `sub`=[[regex,repl],...] `synonyms` `on_unknown`(warn|keep|error) `extract`(group 1 を採用) `to` `default_unit` `unit_out`(strip|add) `unit_label` `decimals` `trim`
 `[[field]]`（preset分解）`src` `preset`(tolerance|range) `parts`={ 部品名 = { out, to, default_unit, ...通常キー } } `drop_src`
 - tolerance: 部品 `nom` `tol` `hi` `lo`。形: `100±5V` `100V±5V` `100V±5` `100+5/-3V` `φ13±0.2` `100V`（許容差なし→tol は空）。先頭の `φΦØ` は無視
 - range: 部品 `lo` `hi`。形: `11.5~13.5A` `5A~10A` `500mA~1.2A`（`～`はNFKCで`~`になる。`-`区切りは負数と区別できないため非対応）
@@ -236,7 +236,7 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - **設定ファイルの文字コード**: ルールTOML・訂正ファイルは UTF-8（BOM 付きも可）。Shift_JIS・UTF-16 は設定エラー。`encoding_in` / `encoding_out` に無い文字コード名を書くと設定エラー（check で分かる）
 - **lock が壊れている**（手で編集した、途中で切れた）と check / convert は終了コード 2。`tenugui lock IN -c R` で作り直す
 - **設定エラーになる書き方（0.13.1）**: `sub` の置換後に無いグループ（`'\1'`）/ `reserved` に空文字へ一致する正規表現（`''`、`'.*'`、`'x?'`。全部の値が NG 印扱いになる）/ 派生の `after` に自分の列名 / `[[correct]]` の `to` が抽出NG印の形
-- **`number_only` + `strip_units = ["*"]`** は数値の後ろを何でも捨てる: `10-20` → 10、`1/2` → 1、`100±5` → 100、`12:30` → 12。範囲・分数・時刻が混ざる列には使わない（`["mm"]` のように単位を並べると、それ以外は C104 になる）
+- **`number_only` + `strip_units = ["*"]`** は数値の後ろの単位・注記を何でも捨てる（`20%` → 20、`4(二重)` → 4、`1.25mm2` → 1.25）。**後ろに別の数字が続く値は C101**: `10、10、5`、`10/20`、`100±5`、`10x20`、`12:30`、`5①`（1つ目だけ取って残りを黙って落とさない）。一部の数値だけ使うなら `pattern = "#、#、#"` と `parts = { n1 = "a", n3 = "c" }` のように、使うものだけ parts に書く。個数の違う値は C111 になる
 - **preset = "range" は大小を見ない**: `10~5A` は lo=10, hi=5 のまま出る。逆転の検出は後段のチェッカーで行う
 - **同義語の突合は `-` を無視する**: 同義語表に `"5"` があると `-5` も `5` になる。数値の列に synonyms を使わない
 - **pattern**: 数値を隣り合わせて書けない（`##`、`{a}{b}` は設定エラー）。数値の間に空白を書いたら（`# #`）、値にも空白が必要。pattern は 300 文字まで

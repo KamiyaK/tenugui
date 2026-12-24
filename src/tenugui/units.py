@@ -310,14 +310,34 @@ def parse_quantity(text: str, table: UnitTable) -> tuple[Decimal, str | None]:
     return _check_size(num, text), (table.canon_unit(unit) if unit else None)
 
 
-def parse_number(text: str) -> Decimal:
-    """先頭の数値だけを取り出す。後ろに何があっても（単位・注記）捨てる。換算はしない。"""
+# 単位の一部として認める指数: mm2・cm3・m/s2 と、min-1 のような -1 乗。
+# ほかの英字に付いた数字（10V5、10A20）は、2つ目の数値かもしれないので指数とみなさない
+_UNIT_EXPONENT = re.compile(r"(?<=[ms])\^?-?[1-4](?!\d)|(?<=[^\W\d])\^?-1(?!\d)")
+
+
+def _another_number_follows(rest: str, table: UnitTable) -> bool:
+    """先頭の数値の後ろに、別の数字があるか。mm2 や min-1 のような単位の指数は数えない。"""
+    m = re.match(r"\s*([^\s()\[\]]+)", rest)
+    if m:
+        bare = _UNIT_EXPONENT.sub("", m.group(1))
+        if not re.search(r"\d", bare) and table.known(table.canon_unit(m.group(1))):
+            rest = rest[m.end():]
+    return re.search(r"\d", rest) is not None
+
+
+def parse_number(text: str, table: UnitTable) -> Decimal:
+    """先頭の数値だけを取り出し、後ろの単位・注記は捨てる。換算はしない。
+
+    後ろに別の数字が続く値（10、10、5 / 10/20 / 10±0.2）は、黙って落とさず UnitError。"""
     t = _number_head(text)
     m = re.match(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", t)
     if not m:
         raise UnitError(f"先頭が数値ではありません: {text!r}")
     if re.match(r"\.\d", t[m.end():]):         # 1.2.3 の 1.2 だけを取らない（数値がどこまでか決められない）
         raise UnitError(f"小数点が2つあり、数値として読めません: {_short(text)}")
+    if _another_number_follows(t[m.end():], table):
+        raise UnitError(f"先頭の数値の後ろに、別の数字が続いています: {_short(text)}（1つ目だけ取ると、残りが黙って消えます。"
+                        'pattern = "#、#" と parts = { n1 = "列名" } のように書くと、使う数値だけを取り出せます）')
     try:
         return _check_size(Decimal(m.group(0)), text)
     except InvalidOperation as e:
