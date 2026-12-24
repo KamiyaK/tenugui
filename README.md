@@ -226,6 +226,8 @@ tenugui convert out/output_SPEC_merged.csv -c rules.toml
   `tenugui draft in.csv`
 - **値を伏せた集計** — 実際の値と列名を出さずに、書き方の種類と件数だけをまとめます
   `tenugui survey in.csv --mask`
+- **人に渡す用のレポート** — 問題のあるところだけ、または値も列名も伏せたものを作れます
+  `tenugui convert in.csv -c rules.toml --share-masked 伏せ.html`
 - **修正案** — 読めなかった値を種類ごとにまとめ、ルールの直し方の案を出します
   `tenugui suggest in.csv -c rules.toml`
 - **変更の影響の確認** — ルールを直す前と後で、どの値が変わるかを比べます
