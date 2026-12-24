@@ -1,6 +1,30 @@
+import os
 import time
+from pathlib import Path
 
 import pytest
+
+# CI で 1 にする。前提がそろっているはずの場所で、飛ばされたテストを「通った」ことにしないため
+STRICT = os.environ.get("TENUGUI_STRICT_TESTS") == "1"
+# OS の違いで動かせないもの（Windows には SIGALRM が無い）だけは、飛ばしてよい
+SKIP_OK = ("時間制限に SIGALRM を使う",)
+
+
+def pytest_configure(config):
+    if STRICT:
+        import tenugui
+        if Path(tenugui.__file__).is_relative_to(Path(__file__).parents[1] / "src"):
+            pytest.exit("入れたパッケージではなく src/ の tenugui を読んでいます（-o pythonpath= を付ける）", returncode=3)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = (yield).get_result()
+    if STRICT and report.skipped and not hasattr(report, "wasxfail"):
+        reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
+        if not any(ok in reason for ok in SKIP_OK):
+            report.outcome = "failed"
+            report.longrepr = f"CI では飛ばさない: {reason}"
 
 # Tcl・Tk の起動用ファイル(init.tcl など)が一時的に読めなかったときのメッセージ
 _TCL_STARTUP_ERRORS = (
