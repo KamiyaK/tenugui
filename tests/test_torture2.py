@@ -178,7 +178,7 @@ def test_bare_parts_refuse_mixed_units_in_range():
 
 
 @pytest.mark.parametrize("value, nom, tol", [("100±5V", "100", "5"), ("100V±5V", "100", "5"), ("100V±5v", "100", "5"),
-                                             ("100mm±5㎜", "100", "5"), ("100±5%", "100", "5"), ("1500±50min-1", "1500", "50"),
+                                             ("100mm±5㎜", "100", "5"), ("1500±50min-1", "1500", "50"),
                                              ("φ13±0.2", "13", "0.2"), ("100mm2±5", "100", "5"), ("100mm※1", "100", "")])
 def test_bare_parts_same_unit_unchanged(value, nom, tol):
     out, codes = one(TOL_BARE, value)

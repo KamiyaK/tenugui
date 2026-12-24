@@ -108,7 +108,7 @@ def test_each_rule_is_tried_on_the_data():
     rows = [["a", "40mm", "100V"], ["b", "4cm", "200V"], ["c", "41mm", "50W"], ["d", "42", "100V"],
             ["e", "40mm", "100V"], ["f", "40mm", "100V"]]
     text, _ = _draft(h, rows)
-    assert "# 試行: このデータでは問題なし" in text
+    assert "で、変換できない値は 0 件" in text and "# 変換例: 4cm → 外径=40" in text
     assert "電圧: 要確認" in text and "V にそろえられない単位 W" in text and "試行: このデータでエラー 1 件" in text
 
 

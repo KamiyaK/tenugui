@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .outdir import make_out_dir
-from .core import (PRESETS, Config, ConfigError, FieldRule, Issue, _apply_field, _is_reserved, check_header, compile_pattern,
+from .core import (PRESETS, Config, ConfigError, FieldRule, Issue, _apply_field, _is_reserved, check_header, compile_pattern, match_text,
                    config_from_dict, is_case_warn_code, is_ignored_column, is_null,
                    convert_rows, select_case, shape_of, survey as _survey, uniquify)
 from .corrections import KIND_LABEL, Provenance, is_merged, key_notes, row_name, summarize, unused_entries
@@ -28,6 +28,7 @@ HINTS = {
     "C111": "書式が外れた。tenugui suggest で追加すべき case の案を得るか、tenugui try で値を試す",
     "C131": "変換はできたが形が少数派（単位なし・桁区切り・書き方違いなど）。正しければそのままでよい。"
             "別の書式なら case を足す。警告が不要なら [settings] rare_shape = 0",
+    "C132": "部品に to を付けて同じ単位に換算する。割合（%）と量のように換算できないなら、出力列を分ける",
     "L501": "設計値の列なら [settings] ignore_columns から外す。補助の列なら field を消す",
     "L304": "1枚だけなら key = \"仕様書.xlsx / P002\"、全シートのつもりなら key = \"仕様書.xlsx / *\" と書く",
     "L401": "正規表現の繰り返しを入れ子にしない。(\\d+)+ は \\d+ と同じ意味で、ずっと速い",
@@ -84,6 +85,19 @@ def lint(cfg: Config, header: list[str] | None = None) -> list[dict]:
                 out.append({"code": "L401", "where": fr.src,
                             "message": f"{what} の正規表現 {pat!r} に、繰り返しの中の繰り返し（(a+)+ の形）があります。"
                                        "一致しない値で処理が止まったように遅くなることがあります。内側か外側の繰り返しを外してください"})
+    seen_pct: set = set()
+    for fr in cfg.fields:
+        for x in [fr, *fr.alts.values()]:
+            before, pm, after = x.label.partition("±")
+            tol = re.match(r"\s*(?:#|\{(\w+)\})\s*([^\s#{}\[\]()~〜]*%)", after)
+            if not (x.unit_names and pm and tol) or x.label.startswith("preset:") or "%" in before or x.to or x.number_only:
+                continue
+            if x.group == (tol.group(1) or f"n{before.count('#') + 1}") and (fr.src, x.label) not in seen_pct:
+                seen_pct.add((fr.src, x.label))
+                out.append({"code": "L602", "where": fr.src,
+                            "message": f"pattern {x.label!r} の {x.group} は % の数値で、{x.out!r} に数値だけが入ります。"
+                                       "量の許容差（±10V の 10）と同じ列に入れないでください。割合の列なら、列名で分かるようにして、"
+                                       "to = \"%\" か number_only と strip_units を付けると、この注意は出なくなります"})
     seen_warn: set = set()
     for fr in cfg.fields:
         for k, rx in enumerate(fr.case_rx):
@@ -204,7 +218,7 @@ def synonym_candidates(values: Counter, max_distinct: int = 300) -> list[dict]:
     similar: set[str] = set()
     for i, a in enumerate(keys):
         for b in keys[i + 1:]:
-            if re.sub(r"\d", "", a) == re.sub(r"\d", "", b):
+            if _is_number(a) or _is_number(b) or re.sub(r"\d", "", a) == re.sub(r"\d", "", b):
                 continue  # 数字だけ違う（型番・番号・寸法）は別物。ゆれとして束ねない
             if len(a) >= 2 and len(b) >= 2 and (a in b or b in a or
                                                 difflib.SequenceMatcher(None, a, b).ratio() >= 0.8):
@@ -538,7 +552,30 @@ def _key_columns(uh: list[str]) -> int:
 
 
 def _numbers_in(v: str) -> int:
-    return len(re.findall(r"\d+(?:[.,]\d+)*", v))
+    return len(re.findall(r"\d+(?:[.,]\d+)*(?:[eE][+-]?\d+(?![^\W\d_]*\d))?", v))
+
+
+_NUMBER_LIKE = re.compile(r"[+-]?\d[\d.,]*(?:[eE][+-]?\d+)?")
+
+
+def _is_number(v: str) -> bool:
+    return _NUMBER_LIKE.fullmatch(v) is not None
+
+
+def _unsafe_shape(shape: str, examples: list[str], units: UnitTable) -> bool:
+    """そのまま case にすると、間違った数値を黙って取り出しそうな形。下書きでは書かず、エラーで人に見せる。
+
+    1OO±5V（0 と O の打ち間違い）、1.5e2mm（指数）、1,000,000（桁区切り）、200±10%V（割合の許容差）など。"""
+    for m in re.finditer(r"(?<=#)([^\W\d_]+)(?=#)", shape):          # 数字と数字の間の文字。40x30 の x だけは区切り
+        t = m.group(1)
+        if t in ("x", "X") or (t[-1] in "xX" and units.known(units.canon_unit(t[:-1]))):
+            continue
+        return True
+    if re.search(r"#[OoQlI|]+(?![^\W\d_])", shape):
+        return True
+    if "#,#" in shape and any(re.search(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])", e) for e in examples):
+        return True
+    return "%" in shape and bool(re.search(r"±|\+\s*#[^#]*/\s*-", shape))
 
 
 def _alnum_only_diff(a: str, b: str) -> bool:
@@ -560,11 +597,18 @@ def _draft_try(cfg: Config, key: str, col: str, pairs: list[list[str]], text: st
                  tests=[], corrections=None, rare_shape=0)
     distinct = Counter(v for _, v in pairs if v.strip())        # 同じ値の結果は同じなので、値の種類ごとに1回だけ変換する
     vals = [v for v, _ in distinct.most_common(_DRAFT_TRY_MAX)]
-    _, _, iss = convert_rows(ev, [key, col], [[str(n), v] for n, v in enumerate(vals, start=1)])
+    cols, rows_out, iss = convert_rows(ev, [key, col], [[str(n), v] for n, v in enumerate(vals, start=1)])
     err = sum(distinct[vals[i.row - 1]] for i in iss if i.severity == "E")
     warn = sum(distinct[vals[i.row - 1]] for i in iss if i.severity != "E")
     ex = list(dict.fromkeys(i.raw for i in iss if i.raw))[:3]
-    return {"errors": err, "warnings": warn, "examples": ex,
+    shown, samples = set(), []
+    failed = {i.row for i in iss if i.severity == "E"}
+    for v, r in zip(vals, rows_out):
+        got = [f"{c}={x}" for c, x in zip(cols, r) if c != key and x != "" and (c != col or x != v)]
+        if got and shape_of(v) not in shown and str(r[0]) not in map(str, failed) and len(samples) < 4:
+            shown.add(shape_of(v))
+            samples.append(f"{v} → {', '.join(got)}")
+    return {"errors": err, "warnings": warn, "examples": ex, "samples": samples,
             "sampled": len(distinct) > _DRAFT_TRY_MAX}
 
 
@@ -573,7 +617,7 @@ def _tried(res: dict | None) -> str:
         return "# 試行: この下書きは設定として読めませんでした（要確認）\n"
     scope = f"多い順 {_DRAFT_TRY_MAX} 種類の値" if res["sampled"] else "このデータ"
     if not res["errors"] and not res["warnings"]:
-        return f"# 試行: {scope}では問題なし\n"
+        return f"# 試行: {scope}で、変換できない値は 0 件（値が正しいという意味ではない。変換例を確かめる）\n"
     ex = f" 例 {_c(res['examples'])}" if res["examples"] else ""
     return f"# 試行: {scope}でエラー {res['errors']} 件・警告 {res['warnings']} 件（要確認）{_c(ex)}\n"
 
@@ -665,13 +709,52 @@ def _draft_synonyms(col, vals):
     return table, field, why, notes, "表記ゆれ（同義語表）"
 
 
+def _main_units(cfg, vals) -> list[str]:
+    """列に出てくる既知の単位を、種類（長さ・電圧…）ごとに1つ、多い順に。"""
+    cnt: Counter = Counter()
+    for v, n in vals.items():
+        for u in re.findall(r"\d\s*([^\s\d±+\-/()~〜.,;、\[\]{}]+)", v):
+            cu = cfg.units.canon_unit(u)
+            if cfg.units.known(cu):
+                cnt[cu] += n
+    reps: list[str] = []
+    for u, _ in cnt.most_common():
+        if not any(cfg.units.same_dim(u, r) for r in reps):
+            reps.append(u)
+    return reps
+
+
 def _composite_candidates(cfg, col, vals, taken_base):
-    """複合表記の列の候補（本文, 種類）。preset を先に、形ごとの case を後に。"""
+    """複合表記の列の候補（本文, 種類）。preset を先に、形ごとの case を後に。
+
+    数値には、わかる限り to を付ける。付けないと、4cm の 4 と 40mm の 40 が同じ列に並んでしまう。"""
+    reps = _main_units(cfg, vals)
+
+    def rep(u: str) -> str | None:
+        cu = cfg.units.canon_unit(u) if u else ""
+        return next((r for r in reps if cu and cfg.units.known(cu) and cfg.units.same_dim(cu, r)), None)
+
+    percent = [v for v in vals if "%" in v and re.search(r"±|\+[^/]*/\s*-", v)]
+    pwhy = ["% の許容差がある。元の値に対する割合か、% そのものの幅かを確かめる"] if percent else []
     cands = []
     for name, (rx, groups) in PRESETS.items():
-        parts = ", ".join(f"{g} = {_q(_out_name(col, g, set(taken_base)))}" for g in groups)
-        cands.append((f"[[field]]\nsrc = {_q(col)}\npreset = {_q(name)}\nparts = {{ {parts} }}\n",
-                      f"複合表記（preset {name}）", []))
+        crx, seen = re.compile(rx), {g: Counter() for g in groups}
+        for v, n in vals.items():
+            m = crx.search(match_text(v))
+            for g, us in groups.items():
+                u = next((m.group(x) for x in us if m.group(x)), "") if m and m.group(g) is not None else ""
+                if rep(u):
+                    seen[g][rep(u)] += n
+        parts = []
+        for g in groups:
+            out = _q(_out_name(col, g, set(taken_base)))
+            if seen[g]:
+                to = _q(seen[g].most_common(1)[0][0])
+                parts.append(f"{g} = {{ out = {out}, to = {to}, default_unit = {to} }}")
+            else:
+                parts.append(f"{g} = {out}")
+        cands.append((f"[[field]]\nsrc = {_q(col)}\npreset = {_q(name)}\nparts = {{ {', '.join(parts)} }}\n",
+                      f"複合表記（preset {name}）", list(pwhy)))
     by: dict[str, Counter] = {}
     for v, n in vals.items():
         by.setdefault(shape_of(v), Counter())[v] += n
@@ -680,33 +763,41 @@ def _composite_candidates(cfg, col, vals, taken_base):
     outs: dict[tuple, str] = {}
     cases, left, texts = [], [], []
     positional = False
+    used: set[frozenset] = set()
     main_count = next((sh.count("#") for sh in shapes if "#" in sh), 0)
     for sh in shapes:
         exs = [v for v, _ in by[sh].most_common()]
         if "#" not in sh:
             texts += exs
             continue
-        pat = _pattern_for(sh, exs[:20]) if len(cases) < _DRAFT_MAX_CASES else None
+        ok = len(cases) < _DRAFT_MAX_CASES and not _unsafe_shape(sh, exs, cfg.units)
+        pat = _pattern_for(sh, exs[:20]) if ok else None
         if not pat:
             left.append(sh)
             continue
         pattern, names = pat
-        units = re.findall(r"#\s*([^\s#±+\-/()~〜.,\d\[\]{}]*)", sh)
-        by_unit = len(units) == len(names) and all(units) and len(set(units)) == len(units)
-        parts = []
+        m = re.compile(compile_pattern(pattern)[0]).search(match_text(exs[0]))
+        order = compile_pattern(pattern)[1]
+        own = [(m.group(f"u_{n}") if f"u_{n}" in order[n] else "") or "" for n in names]
+        kinds = [rep(u) or u for u in own]                    # 40mm と 4cm は同じ種類なので、同じ列に入れる
+        by_unit = all(kinds) and len(set(kinds)) == len(kinds)
+        parts, here = [], set()
         for k, n in enumerate(names):
-            # 単位で区別できる数値は単位の名前で、できない数値は「数値の個数・左からの順」で出力列を分ける。
+            # 単位の種類で区別できる数値は単位の名前で、できない数値は「数値の個数・左からの順」で出力列を分ける。
             # 個数の違う形（±0.1 と 10±0.2）の1つ目を同じ列に入れると、意味の違う数値が混ざる
+            to = rep(next((m.group(g) for g in order[n] if m.group(g)), ""))
             if by_unit:
-                key, label = ("u", units[k]), units[k]
+                key, label = ("u", kinds[k]), kinds[k]
             else:
                 positional = True
                 cnt = len(names)
-                key = ("p", cnt, k)
+                key = ("p", cnt, k, to)
                 label = f"n{k + 1}" if cnt == main_count else f"{cnt}値_n{k + 1}"
             if key not in outs:
                 outs[key] = _out_name(col, label, taken)
-            parts.append(f"{n} = {_q(outs[key])}")
+            here.add(outs[key])
+            parts.append(f"{n} = {{ out = {_q(outs[key])}, to = {_q(to)} }}" if to else f"{n} = {_q(outs[key])}")
+        used.add(frozenset(here))
         parts = ", ".join(parts)
         cases.append(f"[[field.case]]   # 形 {_c(sh)}・{sum(by[sh].values())}件 例 {_c(exs[0])}\n"
                      f"pattern = {_q(pattern)}\nparts = {{ {parts} }}\n")
@@ -718,6 +809,9 @@ def _composite_candidates(cfg, col, vals, taken_base):
     if cases:
         why = (["形ごとの case。単位で区別できない数値の出力列名は、左からの順に付けた仮の名前（n1, n2…）なので、"
                 "意味に合わせて付け直す"] if positional else [])
+        if len(used) > 1:
+            why.append("書き方によって、数値が別の列に分かれる。同じ意味の数値は、同じ out にそろえる")
+        why += pwhy
         if left or texts:
             why.append(f"case にできなかった形 {', '.join(left + texts[:3])}")
         cands.append((f"[[field]]\nsrc = {_q(col)}\n" + "".join(cases), "複合表記（形ごとの case）", why))
@@ -758,7 +852,8 @@ def draft_toml(cfg: Config, header: list[str], rows: list[list[str]]) -> str:
             index.append(_c(f"#   {col}: {flag} — {label}" + (f"（{'; '.join(brief)}）" if brief else "")))
             if blocks_syn:
                 syn_blocks.append(blocks_syn)
-            field_blocks.append(block + "".join(_c(f"# 要確認: {w}") + "\n" for w in why) + _tried(res))
+            field_blocks.append(block + "".join(_c(f"# 要確認: {w}") + "\n" for w in why) + _tried(res)
+                                + ("".join(f"# 変換例: {_c(x)}\n" for x in res["samples"]) if res and not blocks_syn else ""))
 
         multi = sum(n for v, n in vals.items() if _numbers_in(v) >= 2
                     or (any(ch in v for ch in "±×～~") and any(c.isdigit() for c in v)))
@@ -792,7 +887,8 @@ def draft_toml(cfg: Config, header: list[str], rows: list[list[str]]) -> str:
         if multi:
             why = "複合表記だが、どの書き方の下書きも合わなかった。match と parts で分解する"
         elif nums == total:
-            why = "数値だけ（単位なし）。そのままで使える"
+            why = ("数値だけ（単位なし）。桁区切りのカンマは残る" if any("," in v for v in vals)
+                   else "数値だけ（単位なし）。そのままで使える")
         elif len(vals) == total and total > 3:
             why = f"自由記述または番号（値がすべて別、{total} 種類）"
         elif len(vals) <= _DRAFT_VOCAB_MAX:
