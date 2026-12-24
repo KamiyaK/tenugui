@@ -4,7 +4,7 @@ chozuの出力CSVを、TOMLルールで変換する。標準ライブラリの�
 手水(chozu)で手を洗ったあとに拭く → 手拭い(tenugui)。
 
 ```
-pip install git+https://github.com/KamiyaK/tenugui      # 版を指定するなら末尾に @v0.8.0
+pip install tenugui                               # 版を指定するなら tenugui==0.19.0
 tenugui --version
 ```
 
@@ -38,7 +38,7 @@ tenugui glossary -c rules.toml [in.csv]           # 用語対応表（正式名 
 
 式で使えるもの: 数値, 変数, `+ - * / **`(整数指数), 括弧, `pi`, `abs min max round sqrt`。
 
-変更履歴は [CHANGELOG.md](CHANGELOG.md)。版は `tenugui --version` で確認できる。
+変更履歴は [CHANGELOG.md](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md)。版は `tenugui --version` で確認できる。
 
 ## 0.18.0（書き方違いは警告しつつ値を取る）
 元データの書式が本来と違っても、直るのを待たずに値の検査を進めるための機能。
@@ -69,12 +69,12 @@ warn = "CU001"                           # コードを書くと [codes] の内�
 ## 0.13.1（黙って違う値にしない）
 いじわる試験の第2弾。落ちはしないが、黙って違う値になる・黙ってファイルを壊すものを直した版。
 主なもの: 丸数字つきの値 `5①` を 51 と読んでいた／許容差の `1,200±50W` の基準値が 1 になっていた／`-o` にルールTOMLを指定すると上書きしていた／
-一括変換で同名の出力を上書きしていた。正しい設定と普通の値では、変換結果は変わらない。詳しくは [CHANGELOG.md](CHANGELOG.md)。
+一括変換で同名の出力を上書きしていた。正しい設定と普通の値では、変換結果は変わらない。詳しくは [CHANGELOG.md](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md)。
 
 ## 0.13.0（堅くする）
 壊れた入力・変な値・間違った設定を与える「いじわる試験」と、chozu との連携テストで見つかった不具合を直した版。
 主なもの: シート名が `#` で始まる行を黙って捨てていた／ヘッダより列の多い行の値を黙って捨てていた／設定の型違いで落ちていた／
-空白が何万個も続く値で止まっていた。詳しくは [CHANGELOG.md](CHANGELOG.md)。
+空白が何万個も続く値で止まっていた。詳しくは [CHANGELOG.md](https://github.com/KamiyaK/tenugui/blob/main/CHANGELOG.md)。
 
 テストの走らせ方:
 
