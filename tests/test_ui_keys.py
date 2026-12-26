@@ -300,3 +300,24 @@ def test_share_buttons(screen, work, monkeypatch):
     assert "abc" in (work / "問題のあるところ.html").read_text(encoding="utf-8")
     masked = (work / "伏せたレポート.html").read_text(encoding="utf-8")
     assert "〈英小3〉" in masked and "len" not in masked.split("</style>")[1]
+
+
+def test_accepting_candidates_shows_what_changes(screen, work):
+    (work / "in.csv").write_text("品番,部品\n1,ケース\n2,ケース\n3,上ケース\n", encoding="utf-8")
+
+    def script(root, asked):
+        press(root, "<Control-o>")
+        t = tab(root, "同義語")
+        tree, col = next(find(t, "Treeview")), next(find(t, "TCombobox"))
+        next(find(t, "TButton", "値を並べる")).invoke()
+        col.set("部品")
+        col.event_generate("<<ComboboxSelected>>")
+        root.update()
+        asked["answer"] = False
+        tree.selection_set(tree.get_children())
+        root.update()
+        next(find(t, "TButton", "候補のとおりに")).invoke()
+        assert "上ケース → ケース" in asked["yesno"][-1]
+        assert {tree.item(i, "values")[0] for i in tree.get_children()} == {"候補"}      # 断ったら、何も決まらない
+        asked["answer"] = True
+    screen(script)

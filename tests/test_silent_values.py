@@ -146,3 +146,43 @@ def test_draft_never_gives_a_wrong_number_silently():
                 if not ok:
                     wrong.append((seed, vals[k], c, v, u))
     assert wrong == []
+
+
+# ---- 別のものをまとめない
+def test_draft_keeps_different_things_apart():
+    vals = ["ケース/端子", "ケース/端子/ゴム脚", "ケース/端子(大)/ゴム脚/配線", "端子/ケース", "上ケース", "ケース", "A材", "A材+B材",
+            "右カバー組立", "左カバー組立", "サイドパネル", "ガイドパネル", "ステンレス", "ステンレス鋼"]
+    rows, codes, text = draft(vals)
+    assert [r["x"] for r in rows] == vals and codes == {}
+    assert "'ステンレス鋼' と 'ステンレス'" in text                      # 決めるのは人。候補としては見せる
+    assert not any("ゴム脚" in ln for ln in text.splitlines() if "同じものか確認（" in ln)
+
+
+def test_draft_still_merges_spelling_differences():
+    vals = ["ヒーター", "ヒーター", "ヒータ", "ケース/端子", "ケース/端子", "ケース、端子", "ｹｰｽ / 端子", "SUS304", "sus-304"]
+    rows, codes, text = draft(vals)
+    assert [r["x"] for r in rows] == ["ヒーター"] * 3 + ["ケース/端子"] * 4 + ["SUS304"] * 2 and codes == {}
+    assert "要確認・長音や区切りの違い" in text
+
+
+def test_separator_between_digits_is_kept():
+    vals = ["A1-2"] * 5 + ["A12"] * 5 + ["B7"] * 10
+    rows, _, _ = draft(vals)
+    assert [r["x"] for r in rows] == vals
+    rows, codes, _ = conv('[synonyms.s]\n"A12" = []\n"SUS304" = []\n"P-1-2" = []\n[[field]]\nsrc = "x"\nsynonyms = "s"',
+                          ["A1-2", "a 12", "SUS 304", "p1 2"])
+    assert [r["x"] for r in rows] == ["A1-2", "A12", "SUS304", "P-1-2"] and codes == {1: {"C121"}}
+
+
+def test_draft_only_rewrites_spelling():
+    """語をいろいろ組み合わせた一覧を下書きのまま変換しても、項目の数と中身は変わらない。"""
+    words = ["ケース", "端子", "ゴム脚", "上ケース", "端子(大)", "ヒーター", "配線", "A1-2", "A12", "SUS304", "SUS304L"]
+    norm = lambda v: [w.strip().upper().replace("ヒータ", "ヒーター").replace("ヒーターー", "ヒーター")
+                      for w in v.replace("、", "/").split("/")]
+    for seed in range(300):
+        rnd = random.Random(seed)
+        vals = [rnd.choice(["/", " / ", "、"]).join(rnd.sample(words, rnd.randint(1, 3))) for _ in range(rnd.randint(3, 25))]
+        vals = [v.replace("ヒーター", "ヒータ") if rnd.random() < 0.3 else v.lower() if rnd.random() < 0.2 else v for v in vals]
+        rows, _, text = draft(vals)
+        if "synonyms" in text:
+            assert [norm(r["x"]) for r in rows] == [norm(v) for v in vals], (seed, vals)

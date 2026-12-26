@@ -31,8 +31,8 @@ def test_default_leaves_out_chozu_aux_columns_including_numbered_duplicates():
 
 def test_writing_the_setting_replaces_the_default():
     """書くと既定を置き換える（design_erc と同じ）。補助列も外すなら既定の式も書く。"""
-    # missing_info0#2 は値が「幅」1つだけで表記ゆれも無く、ルールにならない
-    assert drafted(cfg(ignore_columns=["メモ"])) == ["外径", "missing_info0", "missing_info1", "missing_info1#2"]
+    # missing_info0 は「外径/幅」と「外径」（中身の違う一覧）、missing_info0#2 は「幅」1つだけで、ルールにならない
+    assert drafted(cfg(ignore_columns=["メモ"])) == ["外径", "missing_info1", "missing_info1#2"]
     both = cfg(ignore_columns=[r"missing_info\d*(#\d+)?", "メモ"])
     assert drafted(both) == ["外径"]
     assert "missing_info0" in [o["column"] for o in survey_overview(cfg(ignore_columns=[]), H, ROWS)]

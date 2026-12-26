@@ -460,6 +460,12 @@ def main() -> int:
         b.assign(sel, name)
 
     def syn_accept(b, sel):
+        pairs = b.pending(sel)
+        if pairs and not messagebox.askyesno(
+                "Tenugui", "次の値を、右の正式名に変えます。似ているだけで別のものが混ざっていないか、確かめてください。\n\n"
+                + "\n".join(f"  {a} → {c}" for a, c in pairs[:15])
+                + (f"\n  ほか {len(pairs) - 15} 種類" if len(pairs) > 15 else "") + "\n\nよろしいですか？", default="no"):
+            return False
         if not b.accept(sel):
             v_synmsg.set("選んだ行に「候補」がありません")
             return False

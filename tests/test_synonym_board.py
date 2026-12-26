@@ -115,3 +115,12 @@ def test_random_operations_always_give_a_valid_table():
         raw = tomllib.loads(b.new_text("schema_version = 1\n"))
         cfg = config_from_dict(raw)                        # 同じ値が2つの正式名に入っていれば、ここで落ちる
         assert cfg.synonyms["材質"].items() >= b.canon.items()
+
+
+def test_different_lists_are_not_candidates_and_pending_shows_what_changes():
+    b = board(data=rows("ケース/端子", "ケース/端子", "ケース/端子/ゴム脚", "ケース", "上ケース", "ヒーター", "ヒーター", "ヒータ"))
+    s = state(b)
+    assert s["ケース/端子/ゴム脚"][0] == s["ケース/端子"][0] == OPEN
+    assert s["上ケース"][:2] == (CANDIDATE, "ケース") and s["ヒータ"][:2] == (CANDIDATE, "ヒーター")
+    ids = [r["id"] for r in b.rows()]
+    assert sorted(b.pending(ids)) == [("ヒータ", "ヒーター"), ("上ケース", "ケース")]

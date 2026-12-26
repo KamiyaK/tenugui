@@ -201,6 +201,34 @@ def header_drift(config_path: str | Path, header: list[str]) -> dict | None:
 
 
 # ---------------------------------------------------------------- survey / 同義語候補
+_ITEM_SEP = re.compile(r"[/、,+＋&;|]")
+_SMALL_KANA = str.maketrans("ァィゥェォッャュョヮヵヶぁぃぅぇぉっゃゅょゎ", "アイウエオツヤユヨワカケあいうえおつやゆよわ", "ー")
+
+
+def _items(k: str) -> list[str]:
+    """区切られた一覧の項目（fold_key 済みの語から）。ケース/端子 → [ケース, 端子]。一覧でなければ1つ。"""
+    return [x for x in _ITEM_SEP.split(k) if x] or [k]
+
+
+def _spelling_only(a: str, b: str) -> bool:
+    """同じ語の書き方の違いとみなしてよいか。長音と小さいかな（ヒータ / ヒーター）、一覧の区切り（/ と 、）の違いだけ。"""
+    x, y = ([i.translate(_SMALL_KANA) for i in _items(k)] for k in (a, b))
+    return x == y and all(x)
+
+
+def _looks_alike(a: str, b: str) -> bool:
+    """同じものかもしれない組（人が決める）。片方が入っている・文字の並びが近い。
+
+    区切られた一覧（ケース/端子 と ケース/端子/ゴム脚）は、中身が違うことに意味があるので、似ているとはみなさない。"""
+    if _is_number(a) or _is_number(b) or re.sub(r"\d", "", a) == re.sub(r"\d", "", b):
+        return False              # 数字だけ違う（型番・番号・寸法）は別物
+    if _spelling_only(a, b):
+        return True
+    if len(_items(a)) > 1 or len(_items(b)) > 1:
+        return False
+    return len(a) >= 2 and len(b) >= 2 and (a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
 def synonym_candidates(values: Counter, max_distinct: int = 300) -> list[dict]:
     """表記ゆれの候補をまとめる。exact=NFKC・大小・空白・ハイフン違いのみ / similar=包含・類似。"""
     vals = [v for v in values if v][:max_distinct]
@@ -218,10 +246,7 @@ def synonym_candidates(values: Counter, max_distinct: int = 300) -> list[dict]:
     similar: set[str] = set()
     for i, a in enumerate(keys):
         for b in keys[i + 1:]:
-            if _is_number(a) or _is_number(b) or re.sub(r"\d", "", a) == re.sub(r"\d", "", b):
-                continue  # 数字だけ違う（型番・番号・寸法）は別物。ゆれとして束ねない
-            if len(a) >= 2 and len(b) >= 2 and (a in b or b in a or
-                                                difflib.SequenceMatcher(None, a, b).ratio() >= 0.8):
+            if _looks_alike(a, b):
                 ra, rb = find(a), find(b)
                 if ra != rb:
                     parent[rb] = ra
@@ -519,7 +544,9 @@ def suggest(cfg: Config, header: list[str], rows: list[list[str]]) -> list[dict]
             table = cfg.synonyms.get(target.synonyms, {})
             canon = sorted(set(table.values()))
             ex = g["examples"][0] if g["examples"] else ""
-            near = difflib.get_close_matches(fold_key(ex), [fold_key(c) for c in canon], n=1, cutoff=0.6)
+            fx = fold_key(ex)                      # 中身の違う一覧（ケース/端子/ゴム脚 と ケース/端子）は、案に出さない
+            near = difflib.get_close_matches(fx, [k for k in map(fold_key, canon) if _spelling_only(fx, k)
+                                                  or len(_items(fx)) == len(_items(k)) == 1], n=1, cutoff=0.6)
             if near:
                 c = next(c for c in canon if fold_key(c) == near[0])
                 sug = {"kind": "add_synonym", "toml": f"# [synonyms.{target.synonyms}] の {_q(c)} の配列に足す\n"
@@ -541,6 +568,7 @@ def _c(s) -> str:
 
 
 _DRAFT_VOCAB_MAX = 50       # 値の種類がこれ以下なら、同義語表に今の値をすべて載せる（新しい値だけ警告になる）
+_DRAFT_MAYBE_MAX = 30     # 「同じものか確認」を書く組の上限
 _DRAFT_MAX_CASES = 8        # 複合表記の case 下書きに載せる形の数
 _DRAFT_TRY_MAX = 500       # 下書きを試すときの値の種類の上限（多い順）
 _DRAFT_TEXT_CASE_MAX = 10   # 複合表記の列に混ざる文字だけの値を、match の case にする上限
@@ -658,43 +686,57 @@ def _draft_quantity(cfg, col, vals, total):
     return body, why, f"数量（{to} にそろえる）"
 
 
-def synonym_groups(vals: Counter) -> tuple[list[tuple[str, list[str], str]], list[tuple[str, str]]]:
-    """同じものらしい書き方の組 [(正しい表記, ゆれ, exact/similar)] と、似ているが束ねなかった [(値, 似ている相手)]。"""
-    groups: list[tuple[str, list[str], str]] = []
-    apart: list[tuple[str, str]] = []
-    for c in synonym_candidates(vals):
-        members = [c["canonical"], *c["variants"]]
-        buckets: dict[str, list[str]] = {}
-        for v in members:
-            buckets.setdefault(fold_key(v), []).append(v)
-        ck = fold_key(c["canonical"])
-        main = list(buckets.pop(ck))
-        for k, vs in buckets.items():
-            if _alnum_only_diff(ck, k):      # 英数字だけの違いは別物とみなし、束ねない
-                canon = max(vs, key=lambda v: (vals[v], -len(v)))
-                groups.append((canon, [v for v in vs if v != canon], "exact"))
-                apart.append((canon, c["canonical"]))
-            else:
-                main += vs
-        canon = max(main, key=lambda v: (vals[v], -len(v)))
-        kind = "exact" if len({fold_key(v) for v in main}) == 1 else "similar"
-        groups.append((canon, [v for v in main if v != canon], kind))
-    return [g for g in groups if g[1]] + [g for g in groups if not g[1]], apart
+def synonym_groups(vals: Counter) -> tuple[list[tuple[str, list[str], str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    """書き方の違いだけの組 [(正しい表記, ゆれ, exact/similar)]、英数字だけ違う組、同じものか人が決める組 [(値, 似ている相手)]。
+
+    まとめるのは、同じ語だと言い切れるものだけ。片方が入っている・文字の並びが近いだけの組（上ケース と ケース、
+    右カバー組立 と 左カバー組立）は別物のことがあり、まとめると値が黙って変わるので、候補として返す。"""
+    buckets: dict[str, list[str]] = {}
+    for v in [v for v in vals if v][:300]:
+        buckets.setdefault(fold_key(v), []).append(v)
+    merged: list[list[str]] = []                 # fold の組
+    for k in buckets:
+        home = next((g for g in merged if not _is_number(k) and not _is_number(g[0]) and _spelling_only(g[0], k)), None)
+        if home is None:
+            merged.append([k])
+        else:
+            home.append(k)
+    groups = []
+    for folds in merged:
+        members = [v for k in folds for v in buckets[k]]
+        canon = max(members, key=lambda v: (vals[v], -len(v)))
+        groups.append((canon, [v for v in members if v != canon], "exact" if len(folds) == 1 else "similar"))
+    groups.sort(key=lambda g: (-sum(vals[v] for v in (g[0], *g[1])), len(g[0])))
+    apart, maybe, roots = [], [], []
+    for canon, _, _ in groups:                   # 件数の多い順。相手にするのは、自分が候補でない語だけ
+        k = fold_key(canon)
+        near = [x for x in roots if _looks_alike(k, fold_key(x))]
+        same = next((x for x in near if not _alnum_only_diff(fold_key(x), k)), None)
+        if same is not None:
+            maybe.append((canon, same))
+            continue
+        if near:
+            apart.append((canon, near[0]))
+        roots.append(canon)
+    return [g for g in groups if g[1]] + [g for g in groups if not g[1]], apart, maybe
 
 
 def _draft_synonyms(col, vals):
     """表記ゆれの列。(同義語表, field, 要確認の理由, 注記) か None。"""
-    groups, apart = synonym_groups(vals)
+    groups, apart, maybe = synonym_groups(vals)
     notes = [_c(f"# {col}: {a!r} は {b!r} と似ているが、英数字だけの違いなので別物として扱った") for a, b in apart]
-    if not any(g[1] for g in groups):
+    if not maybe and not any(g[1] for g in groups):
         return None
     listed = {v for g in groups if g[1] for v in (g[0], *g[1])}
     vocab = len(vals) <= _DRAFT_VOCAB_MAX
-    lines = []
+    lines = [_c(f"# 同じものか確認（まとめていない）: {a!r} と {b!r}。同じなら {_q(b)} = [{_q(a)}] にまとめる")
+             + "\n" for a, b in maybe[:_DRAFT_MAYBE_MAX]]
+    if len(maybe) > _DRAFT_MAYBE_MAX:
+        lines.append(f"# ほか {len(maybe) - _DRAFT_MAYBE_MAX} 組（画面の「同義語」タブで見られる）\n")
     for canon, vs, kind in groups:
         if not vs:
             continue
-        mark = "要確認・似ている表記" if kind == "similar" else "大小・全半角・空白・ハイフン違い"
+        mark = "要確認・長音や区切りの違い" if kind == "similar" else "大小・全半角・空白・ハイフン違い"
         lines.append(f"{_q(canon)} = [{', '.join(_q(v) for v in vs)}]   # {mark}・{sum(vals[v] for v in (canon, *vs))}件\n")
     if vocab:
         rest = sorted((v for v in vals if v not in listed), key=lambda v: -vals[v])
@@ -705,7 +747,9 @@ def _draft_synonyms(col, vals):
             else f"   # 値が {len(vals)} 種類と多いので、表に無い値はそのまま通す")
     field = f"[[field]]\nsrc = {_q(col)}\nsynonyms = {_q(col)}\non_unknown = \"{on_unknown}\"{note}\n"
     sim = [g for g in groups if g[2] == "similar"]
-    why = [f"似ている表記を {len(sim)} 組まとめた（同じものか確認）"] if sim else []
+    why = [f"長音や区切りだけが違う表記を {len(sim)} 組まとめた（同じものか確認）"] if sim else []
+    if maybe:
+        why.append(f"似ている表記が {len(maybe)} 組ある。まとめていないので、同じものなら同義語表に足す")
     return table, field, why, notes, "表記ゆれ（同義語表）"
 
 

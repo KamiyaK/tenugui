@@ -22,16 +22,16 @@ def _index(text):
     return [line for line in text.splitlines() if line.startswith("#   ")]
 
 
-def test_similar_spellings_become_a_rule_marked_for_review():
-    """似ている表記（similar）も同義語表に入れる。行末とまとめに「要確認」を付ける。"""
+def test_similar_spellings_are_listed_for_review_but_not_merged():
+    """似ているだけの表記は、まとめずに「同じものか確認」と書く。別のものだと、値が黙って変わるため。"""
     h = ["k", "形式"]
     rows = [["a", "標準型"], ["b", "標準型"], ["c", "標準"], ["d", "特殊"]]
     text, cfg = _draft(h, rows)
-    assert cfg.synonyms["形式"]["標準"] == "標準型"
-    assert "要確認・似ている表記" in text
+    assert cfg.synonyms["形式"]["標準"] == "標準"
+    assert "# 同じものか確認（まとめていない）: '標準' と '標準型'" in text
     assert any("形式: 要確認" in line for line in _index(text))
     _, out, issues = convert_rows(cfg, h, rows)
-    assert [r[1] for r in out] == ["標準型", "標準型", "標準型", "特殊"] and issues == []
+    assert [r[1] for r in out] == ["標準型", "標準型", "標準", "特殊"] and issues == []
 
 
 def test_values_without_variants_are_listed_so_only_new_values_warn():
