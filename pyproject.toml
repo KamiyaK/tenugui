@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tenugui"
-version = "0.20.0"          # src/tenugui/__init__.py の __version__ と揃える
+version = "0.20.1"          # src/tenugui/__init__.py の __version__ と揃える
 description = "chozu出力CSVを TOML ルールで変換する（表記ゆれ・単位・計算）"
 readme = "README.md"
 requires-python = ">=3.11"  # tomllib（標準ライブラリ）のため
