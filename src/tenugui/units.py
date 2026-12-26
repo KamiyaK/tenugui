@@ -67,10 +67,13 @@ def squash_ws(s: str) -> str:
 
 def fold_key(s: str) -> str:
     """同義語の突き合わせ用キー。NFKC・大小無視・空白とハイフン類の除去。"""
-    t = re.sub(r"\s", "", unicodedata.normalize("NFKC", s).casefold())
+    t = unicodedata.normalize("NFKC", s).casefold()
+    # 数字と数字の間の区切りは残す。落とすと A1-2 と A12、10-20 と 1020 が同じ語になる（区切りの種類は問わない）
+    t = re.sub(r"(?<=\d)[\s\-_・]+(?=\d)", "\0", t)
+    t = re.sub(r"\s", "", t)
     # 数字の前にある先頭の - は、ハイフンではなくマイナス。落とすと -5 が 5 になる
     sign = "-" if re.match(r"-[\d.]", t) else ""
-    return sign + re.sub(r"[\-_・]", "", t)
+    return sign + re.sub(r"[\-_・]", "", t).replace("\0", "-")
 
 
 _NONZERO = re.compile(r"[1-9]")

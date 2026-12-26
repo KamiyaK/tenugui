@@ -230,7 +230,7 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 - `tenugui try -c R --field 列 値 [--set 列=値 ...] [--format json] [--fail-on ...(既定none)]` → CSVなしで1行試す。`{schema:"tenugui.try/1", ok, outputs{}, issues[], trace{出力列:[{stage,value}]}, skipped_fields[], skipped_derives[]}`。stage: correct / hold / null / reserved / too_long / case / warn / normalize / sub / synonyms / extract / number_only / quantity / format
 - `tenugui survey IN -k 列 [-k 列...] [-c R] [--top N(値の一覧の上限。既定30)] --format json` → `{columns:[{column,distinct,top_values[{value,count}],units{},unparsable,candidates[{canonical,variants[],kind:exact|similar,count}],composite_examples[]}]}`
 - `tenugui verify IN OUT_CSV -c R [--format json] [--fail-on ...(既定error)]`
-- `tenugui draft IN [-c R] [-o draft.toml(既定 tenugui_out/draft.toml)] [--stdout]` → 実態から作る下書き。列ごとに 数量（値の5割以上が数値＋既知の単位。最頻の単位に `to`）→ 複合表記（2つ以上の数値・±×～~ を含む値が2割以上。preset tolerance/tolerance_range/range か、形ごとの `[[field.case]]`）→ 表記ゆれ（`[synonyms.<列名>]`。exact と similar の両方。英数字だけ違う値 SUS304/SUS304L は束ねない。値が50種類以下なら全値を表に載せ `on_unknown="warn"`、多ければ `"keep"`）の順に1つ作る。作った下書きは今のデータで変換してみて `# 試行:` にエラー・警告の件数を書く。冒頭の `#   列: ルール|要確認|ルールなし — 理由` が全列の一覧（値は出さない。値は各ルールの所に出る。空と抽出NG印だけの列を除く）。`要確認` は similar を束ねた・数値の出力列名を位置で付けた（`<列>_n1`、数値の個数が違う形は `<列>_<k>値_n1`。単位で区別できれば `<列>_<単位>`）・そろえられない単位がある・試行で問題が出た のどれか。数値には、分かる限り `to` を付ける。値を読み違えそうな形（`1OO±5V`、`1,000,000`、`1.5e2` が混ざる複合表記、`200±10%V`）は case にせず、変換時にエラー（C111 など）で残す。`# 変換例:` に、このデータの値が実際にどうなるかを書く（人に確かめてもらう材料）。chozu の結合出力（先頭が 元ファイル, シート名）は2列ともキーとして扱う。`[settings] ignore_columns` に当たる列（既定は chozu の補助列 `missing_info\d*`、重複で `#2` が付いたものも）は対象外。**下書きは必ず `check` と `try` で検証してから使う**
+- `tenugui draft IN [-c R] [-o draft.toml(既定 tenugui_out/draft.toml)] [--stdout]` → 実態から作る下書き。列ごとに 数量（値の5割以上が数値＋既知の単位。最頻の単位に `to`）→ 複合表記（2つ以上の数値・±×～~ を含む値が2割以上。preset tolerance/tolerance_range/range か、形ごとの `[[field.case]]`）→ 表記ゆれ（`[synonyms.<列名>]`。束ねるのは、大小・全半角・空白・ハイフン・長音（`ヒータ`/`ヒーター`）・一覧の区切り（`/` と `、`）だけの違い。片方が入っている・文字の並びが近いだけの組（`ステンレス鋼`/`ステンレス`、`上ケース`/`ケース`）は**束ねず**、`# 同じものか確認` と書く。中身の違う一覧（`ケース/端子/ゴム脚` と `ケース/端子`）と、英数字だけ違う値 SUS304/SUS304L は候補にもしない。値が50種類以下なら全値を表に載せ `on_unknown="warn"`、多ければ `"keep"`）の順に1つ作る。作った下書きは今のデータで変換してみて `# 試行:` にエラー・警告の件数を書く。冒頭の `#   列: ルール|要確認|ルールなし — 理由` が全列の一覧（値は出さない。値は各ルールの所に出る。空と抽出NG印だけの列を除く）。`要確認` は長音や区切りの違いを束ねた・`# 同じものか確認` の組がある・数値の出力列名を位置で付けた（`<列>_n1`、数値の個数が違う形は `<列>_<k>値_n1`。単位で区別できれば `<列>_<単位>`）・そろえられない単位がある・試行で問題が出た のどれか。数値には、分かる限り `to` を付ける。値を読み違えそうな形（`1OO±5V`、`1,000,000`、`1.5e2` が混ざる複合表記、`200±10%V`）は case にせず、変換時にエラー（C111 など）で残す。`# 変換例:` に、このデータの値が実際にどうなるかを書く（人に確かめてもらう材料）。chozu の結合出力（先頭が 元ファイル, シート名）は2列ともキーとして扱う。`[settings] ignore_columns` に当たる列（既定は chozu の補助列 `missing_info\d*`、重複で `#2` が付いたものも）は対象外。**下書きは必ず `check` と `try` で検証してから使う**
 - `tenugui survey IN [--all] --format json`（`-k` なし）→ 全列の概況 `{schema:"tenugui.survey_overview/1", rows, columns:[{column, filled, ng, distinct, shape_count, shapes[{shape,count,distinct,examples[]}]}]}`。既定は数値を含み形が2種類以上の列だけ。`-k 列` の結果にも `shapes[]` が入る
 - `tenugui survey IN --mask [--all] [-k 列|列N ...] [--show 列 ...] [--show-names] [--top N] [-o FILE] [--format json]` → 実際の値と列名を出さない集計 `{schema:"tenugui.survey_masked/1", rows, names_masked, columns:[{column, masked, filled, ng, distinct, shape_count, shapes[{shape,count,distinct,decimal,examples[]}], variant_groups{exact,similar}}]}`。列名は `列1` `列2` …（CSV の左からの番号）。形は 数値 `#`・記号・表にある単位・一般的な語（約、以上、なし など）だけを残し、ほかは `〈英大2〉〈英小3〉〈英4〉〈漢4〉〈ひら2〉〈カナ5〉〈他1〉`（種類と文字数。10 を超えたら `10+`）。`examples` は形から作った架空の値。`variant_groups` は表記ゆれの候補の組数。`--show 列` は、人が見せてよいと決めた列だけ値と列名を出す。列名の対応表を `tenugui_out/<入力名>_columns.csv` に書く（実データ。読まない・渡さない）
 - `tenugui convert IN -c R --mask [--format json]` → 変換はふだんどおり行い、画面と JSON には実際の値・列名・ファイル名を出さない。`{schema:"tenugui.convert_masked/1", ok, results:[{input:"入力N", ok, rows, counts, corrected, held, changed_cells, verification{ok,violations,lost_cells}, not_idempotent, issue_groups[{column,code,severity,shape,count,distinct,decimal,example,meaning,hint}]}]}`。`column` は `列N`（計算した列は `計算した列N`）。変換できなかった入力は `problem` だけが入り、理由は出さない（人が `--mask` なしで確かめる）
@@ -270,7 +270,7 @@ JSON: `convert` の `verification:{ok,summary,violations[]}`、`verify` は `{sc
 ## 6a. 人へ返すもの
 ルールは、エラーが 0 になっただけでは完成ではない。**値の意味はデータだけでは決まらない**ので、決めた人が分かる形で返す。
 
-**判断カード** — データだけでは決められない意味の判断。多くて5枚、影響の大きい順。代表例: 別の書き方が同じものを指すか（`ステンレス` は `SUS304` か）、単位の無い値を何とみなすか（`default_unit`）、`draft` が「似ている表記」としてまとめた組、分けた数値の列名（`_n1` など）、`-` や `なし` を空とみなすか、誤記か本当の値か。tenugui でできることだけを選択肢にする。
+**判断カード** — データだけでは決められない意味の判断。多くて5枚、影響の大きい順。代表例: 別の書き方が同じものを指すか（`ステンレス` は `SUS304` か）、単位の無い値を何とみなすか（`default_unit`）、`draft` が `# 同じものか確認` と書いた組（まとめていない）、分けた数値の列名（`_n1` など）、`-` や `なし` を空とみなすか、誤記か本当の値か。tenugui でできることだけを選択肢にする。
 ```
 Q1. 材質「ステンレス」は SUS304 と同じですか
 事実:     「ステンレス」1件（行 A-004）。ほかは SUS304 が3件、SUS316 が1件
@@ -298,7 +298,7 @@ Q1. 材質「ステンレス」は SUS304 と同じですか
 対応: 行 = `rows`、変わった値 = `changed_cells`、問題 = `counts`、保留 = `provenance.counts.hold`、未使用の訂正 = `provenance.unused`、前後チェック = `verification.ok`。
 
 ## 6b. 「A,B,CならA」
-- 値の統一（B・C も A）: `[synonyms.g]` に `"A" = ["B", "C"]`、field に `synonyms = "g"`。突合は完全一致（NFKC・大小無視・空白と `-_・` を除去。数字の前にある先頭の `-` はマイナスとして残す）。部分一致はしない。表に無い値は `on_unknown`（warn/keep/error）
+- 値の統一（B・C も A）: `[synonyms.g]` に `"A" = ["B", "C"]`、field に `synonyms = "g"`。突合は完全一致（NFKC・大小無視・空白と `-_・` を除去。先頭のマイナスと、数字と数字の間の区切りは残す）。部分一致はしない。表に無い値は `on_unknown`（warn/keep/error）
 - セル内の並び（`A,B,C` の先頭）: `extract = '^([^,、]+)'`。最後なら `extract = '([^,、]+)$'`
 
 ## 6c. 書き方が混ざる列（`examples/mixed_formats.toml` に動く例）
@@ -319,7 +319,7 @@ Q1. 材質「ステンレス」は SUS304 と同じですか
 - **設定エラーになる書き方（0.13.1）**: `sub` の置換後に無いグループ（`'\1'`）/ `reserved` に空文字へ一致する正規表現（`''`、`'.*'`、`'x?'`。全部の値が NG 印扱いになる）/ 派生の `after` に自分の列名 / `[[correct]]` の `to` が抽出NG印の形
 - **`number_only` + `strip_units = ["*"]`** は数値の後ろの単位・注記を何でも捨てる（`20%` → 20、`4(二重)` → 4、`1.25mm2` → 1.25）。**後ろに別の数字が続く値は C101**: `10、10、5`、`10/20`、`100±5`、`10x20`、`12:30`、`5①`（1つ目だけ取って残りを黙って落とさない）。一部の数値だけ使うなら `pattern = "#、#、#"` と `parts = { n1 = "a", n3 = "c" }` のように、使うものだけ parts に書く。個数の違う値は C111 になる
 - **preset = "range" は大小を見ない**: `10~5A` は lo=10, hi=5 のまま出る。逆転の検出は後段のチェッカーで行う
-- **同義語の突合は、値の途中の `-` を無視する**: `10-20` と `1020` は同じ語になる。数値の列に synonyms を使わない（先頭のマイナスは区別する。`-5` と `5` は別の語）
+- **同義語の突合は `-` 空白 `_` `・` を無視する**（`SUS-304` = `SUS304`）。ただし数字と数字の間の区切りは残す: `A1-2` と `A12`、`10-20` と `1020` は別の語（`A1-2` と `A1 2` は同じ語）。先頭のマイナスも区別する（`-5` と `5`）
 - **pattern**: 数値を隣り合わせて書けない（`##`、`{a}{b}` は設定エラー）。数値の間に空白を書いたら（`# #`）、値にも空白が必要。pattern は 300 文字まで
 - **式**: 関数は `abs(x)` `sqrt(x)` `round(x[, 桁])` `min(a, …)` `max(a, …)`。引数の数が違う・関数名を変数のように書く・2000 文字を超える、は設定エラー。0 除算・負の平方根・桁あふれ（結果が有限でない）は C303
 - **値の型**: `to = "mm"`（文字列）、`decimals = 2`（整数）、`number_only = true`（引用符なし）、`strip_units = ["mm"]`（配列）、`sub = [['正規表現', '置換後']]`。型が違うと、キー名と期待する形を示す設定エラーになる

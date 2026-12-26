@@ -52,9 +52,11 @@ class Board:
                 self.written.setdefault(fold_key(v), []).append(v)
         self.suggest: dict[str, str] = {}           # fold -> 候補の正式名
         vals = Counter({self.name(k): n for k, n in self.count.most_common()})
-        for c, vs, kind in synonym_groups(vals)[0]:
-            if kind != "similar":
-                continue
+        groups, _, maybe = synonym_groups(vals)
+        near: dict[str, list[str]] = {c: list(vs) for c, vs, kind in groups if kind == "similar"}
+        for v, c in maybe:                          # 中身の違う一覧や、英数字だけ違う値は入らない
+            near.setdefault(c, []).extend([v, *near.pop(v, [])])
+        for c, vs in near.items():
             folds = [fold_key(v) for v in (c, *vs)]
             c = next((self.canon[k] for k in folds if k in self.canon), c)
             for k in folds:
@@ -110,6 +112,10 @@ class Board:
         for c, ks in _by(hit, self.suggest).items():
             self.assign(ks, c)
         return len(hit)
+
+    def pending(self, ids: list[str]) -> list[tuple[str, str]]:
+        """accept で値が変わるもの [(今の書き方, 正式名)]。確かめてもらうために見せる。"""
+        return [(self.name(k), self.suggest[k]) for k in ids if k in self.suggest and fold_key(self.suggest[k]) != k]
 
     def release(self, ids: list[str]) -> None:
         """未登録に戻す。正式名そのものを戻すと、そこにまとめた値も戻る。"""
