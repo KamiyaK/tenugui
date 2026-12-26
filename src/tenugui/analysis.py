@@ -985,6 +985,42 @@ def try_row(cfg: Config, values: dict[str, str]) -> dict:
 
 
 # ---------------------------------------------------------------- 変換前後チェック
+def verdict(ver: dict) -> str:
+    """人に見せる判定。NG = 違反あり / 要確認 = 違反は無いが、値が出力から欠けた / OK。
+    JSON の ok は「違反が無い」の意味のまま変えない（欠けた数は summary.lost_cells）。"""
+    lost = ver["summary"]["lost_cells"] if "summary" in ver else ver["lost_cells"]
+    return "NG" if not ver["ok"] else ("要確認" if lost else "OK")
+
+
+def _lost_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oidx: dict[str, int],
+                     out_rows: list[list[str]], issues: list[Issue], dropped: set[str]) -> int:
+    """drop_src で元の列を消したために、出力のどこにも残らなかった値の数（セル）。
+
+    数えるのは、値があったのに、その列から作る出力列がすべて空か、変換エラーで空になったもの。
+    保留（C141。別に数えて報告している）と、意図した空（null_values）は数えない。"""
+    failed: dict[tuple[str, int], set[str]] = {}
+    held: set[tuple[str, int]] = set()
+    for i in issues:
+        if i.code == "C141":
+            held.add((i.column, i.row))
+        elif i.severity == "E":
+            failed.setdefault((i.column, i.row), set()).add(i.out)
+    lost = 0
+    for c in dropped:
+        if c not in uh or c in oidx:
+            continue
+        k = uh.index(c)
+        outs = {o: oidx[o] for o in dict.fromkeys(f.out for f in cfg.fields if f.src == c) if o in oidx}
+        for n, (a, b) in enumerate(zip(rows, out_rows), start=1):
+            before = a[k] if k < len(a) else ""
+            if not before.strip() or is_null(cfg, before) or (c, n) in held:
+                continue
+            empty = {o for o, j in outs.items() if not b[j].strip()}
+            if len(empty) == len(outs) or empty & failed.get((c, n), set()):
+                lost += 1
+    return lost
+
+
 def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
                         out_header: list[str], out_rows: list[list[str]],
                         issues: list[Issue], corrected: set | None = None) -> dict:
@@ -997,7 +1033,8 @@ def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
       ng_altered       chozuの抽出NG印が変わった
       column_missing   入力列が出力から消えた（drop_src / passthrough=false で意図したものを除く）
     warnings:
-      lost             値があったセルが空になった（置換列）
+      lost             値があったセルが空になった（置換列）。drop_src で元の列を消し、変換後の列も
+                       空になった値も summary.lost_cells に足す
     """
     uh, _ = uniquify(header)
     iidx = {h: i for i, h in enumerate(uh)}
@@ -1051,7 +1088,8 @@ def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
             dropped_cols.append({"column": c, "failed_rows": failed})
     summary = {"rows_in": len(rows), "rows_out": len(out_rows),
                "violations": len(violations),
-               "lost_cells": sum(c["lost"] for c in cols),
+               "lost_cells": sum(c["lost"] for c in cols)
+               + _lost_in_dropped(cfg, uh, rows, oidx, out_rows, issues, dropped),
                "changed_cells": sum(c["changed"] for c in cols),
                "error_cells": sum(c["errors"] for c in cols)}
     summary["dropped_columns"] = len(dropped_cols)
@@ -1075,7 +1113,7 @@ def write_log(path: str | Path, info: dict) -> None:
     v = info.get("verification")
     if v:
         s = v["summary"]
-        L += ["", f"[変換前後チェック] {'OK' if v['ok'] else 'NG'}  行 {s['rows_in']}→{s['rows_out']} / "
+        L += ["", f"[変換前後チェック] {verdict(v)}  行 {s['rows_in']}→{s['rows_out']} / "
                   f"変更セル {s['changed_cells']} / 欠落 {s['lost_cells']} / 違反 {s['violations']}"]
         L += [f"  違反 {x['kind']} {x['column']} {x['row']}行: {x['before']!r} → {x['after']!r}"
               for x in v["violations"][:200]]
