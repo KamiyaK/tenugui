@@ -1,6 +1,6 @@
 # Tenugui AGENT_REFERENCE（agent向け・機械向けの仕様）
 
-動機や比喩は書かない。人向けは README.md。バージョン 0.20.1 / schema_version = 1。
+動機や比喩は書かない。人向けは README.md。バージョン 0.21.0 / schema_version = 1。
 このファイルはパッケージに入っている。`tenugui agent-guide` が、入っている版と同じものを出す（`--toc` 章の一覧、`--section 2d` 1章だけ）。リポジトリの main より、こちらを使う。
 
 **全部は読まない。** 作業に要る章だけを `tenugui agent-guide --section N` で読む（キーの細部は `tenugui schema --format json`）。
