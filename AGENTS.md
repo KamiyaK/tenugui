@@ -59,7 +59,8 @@ Tenugui を**使う**とき(設定ファイルの書き方、コマンド、出�
   そのマージの承認は「公開も含む」と明記してもらう
 - 普段の PR では版番号を上げない。変更点は `CHANGELOG.md` の `[Unreleased]` に書く
 - テスト: `python -m pip install -e . pytest` のあと `python -m pytest -q -rs`。画面(tkinter)や chozu の無い環境では
-  飛ばされるテストがあるので、その件数を報告する。CI では飛ばされずに動く
+  飛ばされるテストがあるので、その件数を報告する。CI では画面と chozu のテストも動く。
+  時間制限(SIGALRM)を使うテストは、Windows では飛ばされる
 - `AGENT_REFERENCE.md` を直したら、写しの `src/tenugui/AGENT_REFERENCE.md` も同じ内容にする
 - 元データの問題は黙って直さない。表記の統一・訂正(理由つき)・保留に分け、元の値を残す
 - `*.csv` と Excel のファイルは `.gitignore` で外してある。サンプルを足すときは、架空のデータだと確かめてから、
