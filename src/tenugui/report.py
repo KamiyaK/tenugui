@@ -320,6 +320,9 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
     c = rep["counts"]
     ver = rep["verification"]
     s = ver["summary"]
+    from .analysis import verdict
+    v_text = verdict(ver)
+    v_class = {"OK": "", "要確認": " warn", "NG": " err"}[v_text]
     ie = rep.get("input_encoding")
     enc = f"（文字コード: {ie['encoding']}" + "".join(f"。{n}" for n in ie["notes"]) + "）" if ie else ""
     P: list[str] = []
@@ -333,7 +336,7 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
              + (f"<div class='card{' cor' if pv['counts']['correct'] else ''}'><b>{pv['counts']['correct']}</b><span>訂正</span></div>"
                 f"<div class='card{' hold' if pv['counts']['hold'] else ''}'><b>{pv['counts']['hold']}</b><span>保留</span></div>"
                 if pv["corrections_file"] else "") +
-             f"<div class='card{'' if ver['ok'] else ' err'}'><b>{'OK' if ver['ok'] else 'NG'}</b>"
+             f"<div class='card{v_class}'><b>{v_text}</b>"
              f"<span>変換前後チェック（違反 {s['violations']} / 欠落 {s['lost_cells']}）</span></div></div>")
 
     if rep["issue_groups"]:

@@ -5,3 +5,18 @@ __pycache__/
 build/
 dist/
 tenugui_out/
+
+# 表のファイルは実データかもしれないので、すべて外す。
+# サンプルを足すときは、架空のデータだと確かめてから、下に1つずつ足す（フォルダごと例外にしない）
+*.csv
+*.tsv
+*.xlsx
+*.xlsm
+*.xls
+!/examples/corrections_demo_input.csv
+!/examples/mixed_formats_input.csv
+!/examples/quickstart_input.csv
+!/examples/sample_input.csv
+!/tests/chozu_pipeline/chozu_merged_en.csv
+!/tests/chozu_pipeline/chozu_merged_ja.csv
+!/tests/chozu_pipeline/chozu_output.csv

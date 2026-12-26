@@ -17,7 +17,7 @@ from pathlib import Path
 from .analysis import (SHAPE_HEADER, case_coverage, compare_outputs, convert_to_files, diff_changes, draft_toml,
                        group_issues, header_drift, header_sha, idempotency_report, impact, issue_dict, lint, shape_table,
                        lock_path, output_files, run_tests, suggest, survey_full, survey_overview, as_test_block, try_row,
-                       verify_before_after, verify_files, write_lock, write_log)
+                       verdict, verify_before_after, verify_files, write_lock, write_log)
 from .core import (ConfigError, check_header, config_from_dict, convert_rows, did_you_mean, load_config,
                    read_csv, read_input, uniquify, write_csv, write_report)
 from .corrections import KIND_LABEL, Provenance, corrections_path, key_notes
@@ -308,7 +308,7 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
         L += [f"注意 {u['code']} {u['where']}: {u['message']}" for u in pv["unused"]]
         L += [f"注意 {x['code']} {x['where']}: {x['message']}" for x in key_notes(cfg.corrections, uh)]
     L += [f"値が変わったセル {len(changes)} 件",
-          f"変換前後チェック: {'OK' if ver['ok'] else 'NG'}（違反 {s['violations']} / 欠落 {s['lost_cells']}）",
+          f"変換前後チェック: {verdict(ver)}（違反 {s['violations']} / 欠落 {s['lost_cells']}）",
           f"レポート → {files['html']}（機械用: {Path(files['json']).name}）"]
     L += [f"  {k} → {files[k]}" for k in ("report", "diff", "log") if k in files]
     L += [f"  違反 {v['kind']} {v['column']} {v['row']}行: {v['before']!r} → {v['after']!r}" for v in ver["violations"][:5]]
@@ -348,7 +348,7 @@ def _convert_masked(args) -> int:
         v = x["verification"]
         print(f"{x['rows']} 行を変換 / エラー {x['counts']['error']} 件 / 警告 {x['counts']['warning']} 件"
               + (f" / 訂正 {x['corrected']} / 保留 {x['held']}" if x["corrected"] or x["held"] else "")
-              + f" / 変換前後チェック {'OK' if v['ok'] else 'NG'}")
+              + f" / 変換前後チェック {verdict(v)}")
         for g in x["issue_groups"]:
             print(f"  {g['count']:5d} 件  {g['code']} {g['column']}" + (f"  形 {g['shape']}  架空の例 {g['example']}" if g["shape"] else "")
                   + (f"  … {g['meaning']}" if g["meaning"] else ""))
@@ -451,7 +451,7 @@ def cmd_verify(args) -> int:
         _json({"schema": SCHEMA.format("verify"), "input_encoding": enc.as_dict(), **ver})
     else:
         s = ver["summary"]
-        print(f"変換前後チェック: {'OK' if ver['ok'] else 'NG'}  行 {s['rows_in']}→{s['rows_out']} / "
+        print(f"変換前後チェック: {verdict(ver)}  行 {s['rows_in']}→{s['rows_out']} / "
               f"変更 {s['changed_cells']} / 欠落 {s['lost_cells']} / 違反 {s['violations']}")
         for v in ver["violations"][:20]:
             print(f"  違反 {v['kind']} {v['column']} {v['row']}行: {v['before']!r} → {v['after']!r}")

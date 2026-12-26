@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, settings
 from .analysis import (SHAPE_HEADER, convert_to_files, draft_toml, header_drift, lint, run_tests, shape_table,
-                       suggest, try_row, verify_files)
+                       suggest, try_row, verdict, verify_files)
 from .cli import resolve_output
 from .export import export_tables
 from .mask import column_label, masked_survey, masked_table, read_names, unmask_toml, write_names
@@ -138,7 +138,7 @@ class Model:
                    + [f"注意 {u['code']} {u['where']}: {u['message']}" for u in r["provenance"]["unused"]]
                    if r["provenance"]["corrections_file"] else []),
                  f"値が変わったセル {len(self.changes)} 件（「変更」タブ）",
-                 f"変換前後チェック: {'OK' if self.verification['ok'] else 'NG'}"
+                 f"変換前後チェック: {verdict(self.verification)}"
                  f"（違反 {s['violations']} / 欠落 {s['lost_cells']}）→「前後チェック」タブ",
                  f"出力フォルダ: {self.out_dir}（変換結果CSV・HTMLレポート・JSONレポート）",
                  "入力の" + self.input_encoding.line()]
@@ -713,7 +713,7 @@ def main() -> int:
         if not v:
             return
         s = v["summary"]
-        v_sum.set(f"{'OK' if v['ok'] else 'NG'}  行 {s['rows_in']}→{s['rows_out']} / 変更 {s['changed_cells']} / "
+        v_sum.set(f"{verdict(v)}  行 {s['rows_in']}→{s['rows_out']} / 変更 {s['changed_cells']} / "
                   f"欠落 {s['lost_cells']} / エラー {s['error_cells']} / 違反 {s['violations']}")
         t_cols.delete(*t_cols.get_children())
         for c in v["columns"]:
