@@ -320,7 +320,7 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
     c = rep["counts"]
     ver = rep["verification"]
     s = ver["summary"]
-    from .analysis import verdict
+    from .analysis import discard_count, discard_line, verdict
     v_text = verdict(ver)
     v_class = {"OK": "", "要確認": " warn", "NG": " err"}[v_text]
     ie = rep.get("input_encoding")
@@ -337,7 +337,7 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
                 f"<div class='card{' hold' if pv['counts']['hold'] else ''}'><b>{pv['counts']['hold']}</b><span>保留</span></div>"
                 if pv["corrections_file"] else "") +
              f"<div class='card{v_class}'><b>{v_text}</b>"
-             f"<span>変換前後チェック（違反 {s['violations']} / 欠落 {s['lost_cells']}）</span></div></div>")
+             f"<span>変換前後チェック（違反 {s['violations']} / 欠落 {s['lost_cells']}{discard_count(s)}）</span></div></div>")
 
     if rep["issue_groups"]:
         P.append("<h2>問題の内訳（列 × コード × 形）</h2><div class='wrap'><table><thead><tr><th>件数</th><th>コード</th>"
@@ -362,6 +362,8 @@ def render_html(rep: dict, cfg: Config, header: list[str], rows: list[list[str]]
     for v in ver["violations"][:50]:
         notes.append(f"<span class='bad'>違反 {_e(v['kind'])}</span> {_e(v['column'])} {v['row']}行: "
                      f"{_e(v['before'])} → {_e(v['after'])}")
+    for d in ver.get("discarded", []):
+        notes.append(f"<span class='bad'>一部を捨てた値</span> {_e(discard_line(d))}")
     for d in ver.get("dropped_columns", []):
         notes.append(f"削除した元の列 <b>{_e(d['column'])}</b>"
                      + (f"（変換に失敗した行 {d['failed_rows']} 件。元の値は下の表と JSON レポートに残っています）"

@@ -9,8 +9,9 @@ import traceback
 from pathlib import Path
 
 from . import __version__, settings
-from .analysis import (SHAPE_HEADER, convert_to_files, draft_toml, header_drift, lint, run_tests, shape_table,
-                       suggest, try_row, verdict, verify_files)
+from .analysis import (SHAPE_HEADER, convert_to_files, discard_count, discard_line, discards_of, draft_toml,
+                       header_drift, lint, run_tests, shape_table, suggest, try_row, verdict, verify_files)
+from .backup import keep_previous
 from .cli import resolve_output
 from .export import export_tables
 from .mask import column_label, masked_survey, masked_table, read_names, unmask_toml, write_names
@@ -64,7 +65,8 @@ class Model:
         self.load(csv_path, toml_path)
         uh, dups = uniquify(self.header)
         lines = [f"設定OK: field {len(self.cfg.fields)} 件 / derive {len(self.cfg.derives)} 件", self.input_encoding.line()]
-        lines += [f"NG {p}" for p in check_header(self.cfg, uh)]
+        probs = check_header(self.cfg, uh)
+        lines += [f"NG {p}" for p in probs]
         t = run_tests(self.cfg)
         if t["total"]:
             lines.append(f"テスト: {t['total'] - t['failed']}/{t['total']} 件 合格")
@@ -73,6 +75,7 @@ class Model:
             lines += [f"     {d['column']}: 期待 {d['expected']!r} / 実際 {d['actual']!r}" for d in f["diffs"]]
         lines += [f"注意 {w['code']} {w['where']}: {w['message']}" for w in lint(self.cfg, uh)]
         lines += [f"注意: 列名 {d!r} が重複（#2.. を付けて区別）" for d in dups]
+        lines += ["注意 " + discard_line(d) for d in (discards_of(self.cfg, self.header, self.rows) if not probs else [])]
         dr = header_drift(toml_path, self.header) if toml_path else None
         if dr and dr["changed"]:
             lines.append(f"注意 C003 前回(lock)から列が変わっています 増:{dr['added']} 減:{dr['removed']}")
@@ -139,9 +142,10 @@ class Model:
                    if r["provenance"]["corrections_file"] else []),
                  f"値が変わったセル {len(self.changes)} 件（「変更」タブ）",
                  f"変換前後チェック: {verdict(self.verification)}"
-                 f"（違反 {s['violations']} / 欠落 {s['lost_cells']}）→「前後チェック」タブ",
+                 f"（違反 {s['violations']} / 欠落 {s['lost_cells']}{discard_count(s)}）→「前後チェック」タブ",
                  f"出力フォルダ: {self.out_dir}（変換結果CSV・HTMLレポート・JSONレポート）",
                  "入力の" + self.input_encoding.line()]
+        lines += ["注意 " + discard_line(d) for d in self.verification["discarded"]]
         lines += [f"書式の内訳 {c['column']}: " + " / ".join(f"{x['label']} {x['count']}件" for x in c["cases"])
                   + f" / 不一致 {c['unmatched']}件" for c in self.coverage]
         for b in r["not_idempotent"]:
@@ -714,12 +718,14 @@ def main() -> int:
             return
         s = v["summary"]
         v_sum.set(f"{verdict(v)}  行 {s['rows_in']}→{s['rows_out']} / 変更 {s['changed_cells']} / "
-                  f"欠落 {s['lost_cells']} / エラー {s['error_cells']} / 違反 {s['violations']}")
+                  f"欠落 {s['lost_cells']}{discard_count(s)} / エラー {s['error_cells']} / 違反 {s['violations']}")
         t_cols.delete(*t_cols.get_children())
         for c in v["columns"]:
             ex = "  /  ".join(f"{a!r} → {b!r}" for a, b in c["sample"])
             t_cols.insert("", "end", values=(c["column"], "○" if c["ruled"] else "", c["changed"],
                                              c["lost"], c["errors"], ex))
+        for d in v.get("discarded", []):
+            t_cols.insert("", "end", values=(d["column"] + "（一部を捨てた）", "", "", d["count"], "", discard_line(d)))
         for d in v.get("dropped_columns", []):
             t_cols.insert("", "end", values=(d["column"] + "（削除）", "", "", "", d["failed_rows"] or "",
                                              "元の列を削除" + (f"（変換失敗 {d['failed_rows']} 行の元の値は HTML / JSON レポートに記録）"
@@ -823,9 +829,10 @@ def main() -> int:
         p = filedialog.asksaveasfilename(defaultextension=".toml", filetypes=[("TOML", "*.toml")],
                                          initialdir=str(dd), initialfile="draft.toml")
         if p:
+            old = keep_previous(p, text)
             Path(p).write_text(text, encoding="utf-8")
             summary = [ln.lstrip("# ") for ln in text.splitlines() if ln.startswith("# 列ごとの結果")]      # 列ごとの結果の件数
-            say([f"下書きを書きました → {p}", *summary,
+            say([f"下書きを書きました → {p}", *([f"前のファイルは控えに残しました → {old}"] if old else []), *summary,
                  "「要確認」の列を見直してから、ルールTOMLに指定して「検証」してください。"])
             v_toml.set(p)
 
