@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
+from .discard import discarded
 from .outdir import make_out_dir
 from .core import (PRESETS, Config, ConfigError, FieldRule, Issue, _apply_field, _is_reserved, check_header, compile_pattern, match_text,
                    config_from_dict, is_case_warn_code, is_ignored_column, is_null,
@@ -986,15 +987,16 @@ def try_row(cfg: Config, values: dict[str, str]) -> dict:
 
 # ---------------------------------------------------------------- 変換前後チェック
 def verdict(ver: dict) -> str:
-    """人に見せる判定。NG = 違反あり / 要確認 = 違反は無いが、値が出力から欠けた / OK。
-    JSON の ok は「違反が無い」の意味のまま変えない（欠けた数は summary.lost_cells）。"""
-    lost = ver["summary"]["lost_cells"] if "summary" in ver else ver["lost_cells"]
+    """人に見せる判定。NG = 違反あり / 要確認 = 違反は無いが、値の全部か一部が出力から欠けた / OK。
+    JSON の ok は「違反が無い」の意味のまま変えない（欠けた数は summary の lost_cells と discarded_cells）。"""
+    s = ver.get("summary", ver)
+    lost = s["lost_cells"] + s.get("discarded_cells", 0)
     return "NG" if not ver["ok"] else ("要確認" if lost else "OK")
 
 
 def _lost_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oidx: dict[str, int],
-                     out_rows: list[list[str]], issues: list[Issue], dropped: set[str]) -> int:
-    """drop_src で元の列を消したために、出力のどこにも残らなかった値の数（セル）。
+                     out_rows: list[list[str]], issues: list[Issue], dropped: set[str]) -> set[tuple[int, str]]:
+    """drop_src で元の列を消したために、出力のどこにも残らなかった値の (行, 列)。
 
     数えるのは、値があったのに、その列から作る出力列がすべて空か、変換エラーで空になったもの。
     保留（C141。別に数えて報告している）と、意図した空（null_values）は数えない。"""
@@ -1005,7 +1007,7 @@ def _lost_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oidx: di
             held.add((i.column, i.row))
         elif i.severity == "E":
             failed.setdefault((i.column, i.row), set()).add(i.out)
-    lost = 0
+    lost: set[tuple[int, str]] = set()
     for c in dropped:
         if c not in uh or c in oidx:
             continue
@@ -1017,8 +1019,68 @@ def _lost_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oidx: di
                 continue
             empty = {o for o, j in outs.items() if not b[j].strip()}
             if len(empty) == len(outs) or empty & failed.get((c, n), set()):
-                lost += 1
+                lost.add((n, c))
     return lost
+
+
+_DISCARD_EXAMPLES = 5
+
+
+def _discarded_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oidx: dict[str, int],
+                          issues: list[Issue], dropped: set[str], corrected: set,
+                          lost: set[tuple[int, str]]) -> list[dict]:
+    """drop_src で元の列を消し、値の一部だけを取り出したために、残りがどこにも無くなった値（列ごとの件数と例）。
+
+    全部が失われた値（lost）、保留、抽出NG印、null_values は数えない。訂正した値は、訂正後の値で見る。"""
+    held = {(i.row, i.column) for i in issues if i.code == "C141"}
+    merged = is_merged(uh)
+    res = []
+    for c in uh:
+        if c not in dropped or c in oidx:
+            continue
+        k, rules = uh.index(c), [f for f in cfg.fields if f.src == c]
+        memo: dict[str, str] = {}
+        cnt: Counter = Counter()
+        first: dict[str, int] = {}
+        for n, r in enumerate(rows, start=1):
+            raw = r[k] if k < len(r) else ""
+            if not raw.strip() or (n, c) in lost or (n, c) in held:
+                continue
+            if (n, c) in corrected and cfg.corrections is not None:
+                e = cfg.corrections.lookup(c, raw, row_name(uh, r), (r[0], r[1]) if merged else None)
+                raw = e.to if e is not None and e.kind == "correct" else raw
+            if _is_reserved(cfg, raw) or is_null(cfg, raw):
+                continue
+            if raw not in memo:
+                memo[raw] = discarded(cfg, rules, raw)
+            if memo[raw]:
+                cnt[raw] += 1
+                first.setdefault(raw, n)
+        if cnt:
+            res.append({"column": c, "count": sum(cnt.values()), "distinct": len(cnt),
+                        "examples": [{"row": first[v], "value": v, "discarded": memo[v], "count": m}
+                                     for v, m in sorted(cnt.items(), key=lambda x: (-x[1], first[x[0]]))[:_DISCARD_EXAMPLES]]})
+    return res
+
+
+def discard_count(s: dict) -> str:
+    """件数の表示に続ける文。捨てたものがあるときだけ出す。"""
+    return f" / 一部を捨てた {s['discarded_cells']}" if s["discarded_cells"] else ""
+
+
+def discard_line(d: dict) -> str:
+    """捨てた件数と例を、人向けの1行にする。"""
+    ex = "、".join(f"{e['value']!r} の {e['discarded']!r}" for e in d["examples"][:3])
+    return f"列「{d['column']}」は、値の一部を捨てて元の列も消しています: {d['count']} 件（例: {ex}）"
+
+
+def discards_of(cfg: Config, header: list[str], rows: list[list[str]]) -> list[dict]:
+    """check 用: 変換したときに捨てることになる部分。"""
+    if not any(f.drop_src for f in cfg.fields):
+        return []
+    prov = Provenance()
+    oh, orows, issues = convert_rows(cfg, header, rows, prov)
+    return verify_before_after(cfg, header, rows, oh, orows, issues, set(prov.corrected))["discarded"]
 
 
 def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
@@ -1035,6 +1097,7 @@ def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
     warnings:
       lost             値があったセルが空になった（置換列）。drop_src で元の列を消し、変換後の列も
                        空になった値も summary.lost_cells に足す
+      discarded        drop_src で元の列を消し、値の一部だけを取り出した（残りはどこにも無い）
     """
     uh, _ = uniquify(header)
     iidx = {h: i for i, h in enumerate(uh)}
@@ -1086,15 +1149,17 @@ def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
         if c not in oidx and (c in dropped or (not cfg.passthrough and c not in cfg.keep and c not in replaced)):
             failed = len({i.row for i in issues if i.column == c and i.severity == "E"})
             dropped_cols.append({"column": c, "failed_rows": failed})
+    lost = _lost_in_dropped(cfg, uh, rows, oidx, out_rows, issues, dropped)
+    disc = _discarded_in_dropped(cfg, uh, rows, oidx, issues, dropped, corrected, lost)
     summary = {"rows_in": len(rows), "rows_out": len(out_rows),
                "violations": len(violations),
-               "lost_cells": sum(c["lost"] for c in cols)
-               + _lost_in_dropped(cfg, uh, rows, oidx, out_rows, issues, dropped),
+               "lost_cells": sum(c["lost"] for c in cols) + len(lost),
+               "discarded_cells": sum(d["count"] for d in disc),
                "changed_cells": sum(c["changed"] for c in cols),
                "error_cells": sum(c["errors"] for c in cols)}
     summary["dropped_columns"] = len(dropped_cols)
     return {"ok": not violations, "summary": summary, "violations": violations,
-            "columns": cols, "new_columns": new_cols, "dropped_columns": dropped_cols}
+            "columns": cols, "new_columns": new_cols, "dropped_columns": dropped_cols, "discarded": disc}
 
 
 # ---------------------------------------------------------------- 実行ログ
@@ -1114,7 +1179,8 @@ def write_log(path: str | Path, info: dict) -> None:
     if v:
         s = v["summary"]
         L += ["", f"[変換前後チェック] {verdict(v)}  行 {s['rows_in']}→{s['rows_out']} / "
-                  f"変更セル {s['changed_cells']} / 欠落 {s['lost_cells']} / 違反 {s['violations']}"]
+                  f"変更セル {s['changed_cells']} / 欠落 {s['lost_cells']}{discard_count(s)} / 違反 {s['violations']}"]
+        L += ["  " + discard_line(d) for d in v["discarded"]]
         L += [f"  違反 {x['kind']} {x['column']} {x['row']}行: {x['before']!r} → {x['after']!r}"
               for x in v["violations"][:200]]
     for d in (v or {}).get("dropped_columns", []):

@@ -14,10 +14,12 @@ import re
 import sys
 from pathlib import Path
 
-from .analysis import (SHAPE_HEADER, case_coverage, compare_outputs, convert_to_files, diff_changes, draft_toml,
+from .analysis import (SHAPE_HEADER, case_coverage, compare_outputs, convert_to_files, diff_changes,
+                       discard_count, discard_line, discards_of, draft_toml,
                        group_issues, header_drift, header_sha, idempotency_report, impact, issue_dict, lint, shape_table,
                        lock_path, output_files, run_tests, suggest, survey_full, survey_overview, as_test_block, try_row,
                        verdict, verify_before_after, verify_files, write_lock, write_log)
+from .backup import keep_previous
 from .core import (ConfigError, check_header, config_from_dict, convert_rows, did_you_mean, load_config,
                    read_csv, read_input, uniquify, write_csv, write_report)
 from .corrections import KIND_LABEL, Provenance, corrections_path, key_notes
@@ -78,6 +80,7 @@ def cmd_check(args) -> int:
         warns = warns + [{"code": "L303", "where": e.where,
                           "message": f"訂正・保留の列 {e.column!r} が入力にありません{did_you_mean(e.column, uh)}"}
                          for e in cfg.corrections.entries if e.column not in uh]
+    disc = discards_of(cfg, header, rows) if args.input and not probs else []     # 終了コードには入れない
     tests = run_tests(cfg)
     errors = len(probs) + tests["failed"]
     nwarn = len(warns) + len(idem) + (1 if drift and drift["changed"] else 0)
@@ -85,7 +88,7 @@ def cmd_check(args) -> int:
     if args.format == "json":
         _json({"schema": SCHEMA.format("check"), "ok": not bad, "input_encoding": enc.as_dict() if enc else None, "fields": len(cfg.fields),
                "derives": len(cfg.derives), "corrections": _cor_info(cfg), "input_problems": probs, "lint": warns,
-               "duplicate_columns": dups, "header_drift": drift, "not_idempotent": idem, "tests": tests})
+               "duplicate_columns": dups, "header_drift": drift, "not_idempotent": idem, "discarded": disc, "tests": tests})
     else:
         print(f"設定OK: field {len(cfg.fields)} 件 / derive {len(cfg.derives)} 件")
         if enc:
@@ -102,6 +105,8 @@ def cmd_check(args) -> int:
             print(f"NG {p}")
         for w in warns:
             print(f"注意 {w['code']} {w['where']}: {w['message']}")
+        for d in disc:
+            print("注意 " + discard_line(d))
         if drift and drift["changed"]:
             print(f"注意 C003 前回(lock)から列が変わっています 増:{drift['added']} 減:{drift['removed']}")
         for b in idem:
@@ -274,7 +279,8 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
          "issue_groups": groups, "case_coverage": cover,
          "issues": shown, "issues_truncated": len(shown) < len(idicts),
          "changed_cells": len(changes),
-         "verification": {"ok": ver["ok"], "summary": ver["summary"], "violations": ver["violations"][:50]},
+         "verification": {"ok": ver["ok"], "summary": ver["summary"], "violations": ver["violations"][:50],
+                          "discarded": ver["discarded"]},
          "not_idempotent": idem, "lint": lint(cfg, uh), "provenance": pv,
          "header": {"sha": r["header_sha"], "duplicates": dups, "drift": drift}}
     if args.mask or args.share_masked:
@@ -308,10 +314,11 @@ def _convert_one(args, cfg, input_path: str, batch: bool = False,
         L += [f"注意 {u['code']} {u['where']}: {u['message']}" for u in pv["unused"]]
         L += [f"注意 {x['code']} {x['where']}: {x['message']}" for x in key_notes(cfg.corrections, uh)]
     L += [f"値が変わったセル {len(changes)} 件",
-          f"変換前後チェック: {verdict(ver)}（違反 {s['violations']} / 欠落 {s['lost_cells']}）",
+          f"変換前後チェック: {verdict(ver)}（違反 {s['violations']} / 欠落 {s['lost_cells']}{discard_count(s)}）",
           f"レポート → {files['html']}（機械用: {Path(files['json']).name}）"]
     L += [f"  {k} → {files[k]}" for k in ("report", "diff", "log") if k in files]
     L += [f"  違反 {v['kind']} {v['column']} {v['row']}行: {v['before']!r} → {v['after']!r}" for v in ver["violations"][:5]]
+    L += ["注意 " + discard_line(d) for d in ver["discarded"]]
     L += [f"注意 L102 再実行で値が変わる列 {b['column']}: {b['first']!r} → {b['second']!r}" for b in idem]
     if drift and drift["changed"]:
         L.append(f"注意 C003 前回(lock)から列が変わっています 増:{drift['added']} 減:{drift['removed']}")
@@ -348,7 +355,8 @@ def _convert_masked(args) -> int:
         v = x["verification"]
         print(f"{x['rows']} 行を変換 / エラー {x['counts']['error']} 件 / 警告 {x['counts']['warning']} 件"
               + (f" / 訂正 {x['corrected']} / 保留 {x['held']}" if x["corrected"] or x["held"] else "")
-              + f" / 変換前後チェック {verdict(v)}")
+              + f" / 変換前後チェック {verdict(v)}"
+              + (f"（一部を捨てた値 {v['discarded_cells']} 件）" if v["discarded_cells"] else ""))
         for g in x["issue_groups"]:
             print(f"  {g['count']:5d} 件  {g['code']} {g['column']}" + (f"  形 {g['shape']}  架空の例 {g['example']}" if g["shape"] else "")
                   + (f"  … {g['meaning']}" if g["meaning"] else ""))
@@ -452,7 +460,9 @@ def cmd_verify(args) -> int:
     else:
         s = ver["summary"]
         print(f"変換前後チェック: {verdict(ver)}  行 {s['rows_in']}→{s['rows_out']} / "
-              f"変更 {s['changed_cells']} / 欠落 {s['lost_cells']} / 違反 {s['violations']}")
+              f"変更 {s['changed_cells']} / 欠落 {s['lost_cells']}{discard_count(s)} / 違反 {s['violations']}")
+        for d in ver["discarded"]:
+            print("注意 " + discard_line(d))
         for v in ver["violations"][:20]:
             print(f"  違反 {v['kind']} {v['column']} {v['row']}行: {v['before']!r} → {v['after']!r}")
     return 1 if (not ver["ok"] and args.fail_on != "none") else 0
@@ -580,7 +590,10 @@ def cmd_draft(args) -> int:
     out = Path(args.output) if args.output else default_out_dir(args.input) / "draft.toml"
     guard_output(out, [("入力ファイル", args.input), *protected_files(args)])
     make_out_dir(out.parent)
+    old = keep_previous(out, text)
     out.write_text(text, encoding="utf-8")
+    if old:
+        print(f"前のファイルは控えに残しました → {old}")
     print(f"下書きを書きました → {out}（check で検証してから使ってください）")
     return 0
 

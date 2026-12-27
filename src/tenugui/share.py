@@ -45,7 +45,8 @@ def masked_result(cfg: Config, header: list[str], r: dict) -> dict:
     s, pv = r["verification"]["summary"], r["provenance"]
     return {"rows": len(r["out_rows"]), "counts": {"error": r["errors"], "warning": r["warnings"]},
             "corrected": pv["counts"]["correct"], "held": pv["counts"]["hold"], "changed_cells": len(r["changes"]),
-            "verification": {"ok": r["verification"]["ok"], "violations": s["violations"], "lost_cells": s["lost_cells"]},
+            "verification": {"ok": r["verification"]["ok"], "violations": s["violations"], "lost_cells": s["lost_cells"],
+                             "discarded_cells": s["discarded_cells"]},
             "not_idempotent": len(r["not_idempotent"]), "issue_groups": masked_issues(cfg, header, r["idicts"])}
 
 
