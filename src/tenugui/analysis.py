@@ -1026,17 +1026,20 @@ def _lost_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oidx: di
 _DISCARD_EXAMPLES = 5
 
 
-def _discarded_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oidx: dict[str, int],
-                          issues: list[Issue], dropped: set[str], corrected: set,
-                          lost: set[tuple[int, str]]) -> list[dict]:
-    """drop_src で元の列を消し、値の一部だけを取り出したために、残りがどこにも無くなった値（列ごとの件数と例）。
+def _discarded_parts(cfg: Config, uh: list[str], rows: list[list[str]], oidx: dict[str, int],
+                     out_rows: list[list[str]], issues: list[Issue], dropped: set[str], replaced: set[str],
+                     corrected: set, lost: set[tuple[int, str]]) -> list[dict]:
+    """値の一部だけを取り出したために、残りがどこにも無くなった値（列ごとの件数と例）。
 
+    見るのは、drop_src で消した列（dropped）と、同じ名前で置き換えた列（replaced）。置き換えた列で、
+    元の値のまま出たセル（変換に失敗した、どの書式にも合わない）は、何も失っていないので数えない。
     全部が失われた値（lost）、保留、抽出NG印、null_values は数えない。訂正した値は、訂正後の値で見る。"""
     held = {(i.row, i.column) for i in issues if i.code == "C141"}
     merged = is_merged(uh)
     res = []
     for c in uh:
-        if c not in dropped or c in oidx:
+        j = oidx.get(c)
+        if c not in (dropped if j is None else replaced):
             continue
         k, rules = uh.index(c), [f for f in cfg.fields if f.src == c]
         memo: dict[str, str] = {}
@@ -1051,13 +1054,17 @@ def _discarded_in_dropped(cfg: Config, uh: list[str], rows: list[list[str]], oid
                 raw = e.to if e is not None and e.kind == "correct" else raw
             if _is_reserved(cfg, raw) or is_null(cfg, raw):
                 continue
+            if j is not None:
+                now = out_rows[n - 1][j] if n <= len(out_rows) else ""
+                if not now.strip() or normalize_text(now) == normalize_text(raw):      # 空になった値は「欠落」に数える
+                    continue
             if raw not in memo:
                 memo[raw] = discarded(cfg, rules, raw)
             if memo[raw]:
                 cnt[raw] += 1
                 first.setdefault(raw, n)
         if cnt:
-            res.append({"column": c, "count": sum(cnt.values()), "distinct": len(cnt),
+            res.append({"column": c, "replaced": j is not None, "count": sum(cnt.values()), "distinct": len(cnt),
                         "examples": [{"row": first[v], "value": v, "discarded": memo[v], "count": m}
                                      for v, m in sorted(cnt.items(), key=lambda x: (-x[1], first[x[0]]))[:_DISCARD_EXAMPLES]]})
     return res
@@ -1071,12 +1078,13 @@ def discard_count(s: dict) -> str:
 def discard_line(d: dict) -> str:
     """捨てた件数と例を、人向けの1行にする。"""
     ex = "、".join(f"{e['value']!r} の {e['discarded']!r}" for e in d["examples"][:3])
-    return f"列「{d['column']}」は、値の一部を捨てて元の列も消しています: {d['count']} 件（例: {ex}）"
+    how = "元の列を置き換えています" if d["replaced"] else "元の列も消しています"
+    return f"列「{d['column']}」は、値の一部を捨てて{how}: {d['count']} 件（例: {ex}）"
 
 
 def discards_of(cfg: Config, header: list[str], rows: list[list[str]]) -> list[dict]:
     """check 用: 変換したときに捨てることになる部分。"""
-    if not any(f.drop_src for f in cfg.fields):
+    if not any(f.drop_src or f.out == f.src for f in cfg.fields):
         return []
     prov = Provenance()
     oh, orows, issues = convert_rows(cfg, header, rows, prov)
@@ -1097,7 +1105,7 @@ def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
     warnings:
       lost             値があったセルが空になった（置換列）。drop_src で元の列を消し、変換後の列も
                        空になった値も summary.lost_cells に足す
-      discarded        drop_src で元の列を消し、値の一部だけを取り出した（残りはどこにも無い）
+      discarded        値の一部だけを取り出して、元の列を消したか置き換えた（残りはどこにも無い）
     """
     uh, _ = uniquify(header)
     iidx = {h: i for i, h in enumerate(uh)}
@@ -1150,7 +1158,7 @@ def verify_before_after(cfg: Config, header: list[str], rows: list[list[str]],
             failed = len({i.row for i in issues if i.column == c and i.severity == "E"})
             dropped_cols.append({"column": c, "failed_rows": failed})
     lost = _lost_in_dropped(cfg, uh, rows, oidx, out_rows, issues, dropped)
-    disc = _discarded_in_dropped(cfg, uh, rows, oidx, issues, dropped, corrected, lost)
+    disc = _discarded_parts(cfg, uh, rows, oidx, out_rows, issues, dropped, replaced, corrected, lost)
     summary = {"rows_in": len(rows), "rows_out": len(out_rows),
                "violations": len(violations),
                "lost_cells": sum(c["lost"] for c in cols) + len(lost),

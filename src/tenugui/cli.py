@@ -517,7 +517,10 @@ def cmd_unmask(args) -> int:
     out = Path(args.output) if args.output else Path(args.names).resolve().parent / f"{Path(args.rules).stem}_named.toml"
     guard_output(out, [("対応表", args.names), ("元のルール", args.rules)])
     make_out_dir(out.parent)
+    old = keep_previous(out, new)
     out.write_bytes(new.encode("utf-8"))
+    if old:
+        print(f"前のファイルは控えに残しました → {old}")
     print(f"列名を {len(used)} 個戻しました → {out}（check で確かめてから使ってください）")
     return 0
 

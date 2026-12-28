@@ -50,6 +50,7 @@ class Model:
         self.issues: list[dict] = []
         self.changes: list[dict] = []
         self.verification: dict = {}
+        self.kept: Path | None = None
         self.out_path = self.out_dir = self.html_path = ""
         self.groups: list[dict] = []        # 問題の内訳 + 修正案
         self.coverage: list[dict] = []      # 書式の内訳（case 形式の列）
@@ -206,6 +207,7 @@ class Model:
         except UnicodeDecodeError:
             raise ConfigError([f"設定ファイルを UTF-8 として読めません: {rules}"]) from None
         new, used = unmask_toml(text, read_names(names))
+        self.kept = keep_previous(out, new)      # 上書きする前の控え（無ければ None）
         Path(out).write_bytes(new.encode("utf-8"))
         return len(used)
 
@@ -819,7 +821,8 @@ def main() -> int:
         if out:
             n = m.unmask(rules, names, out)
             v_toml.set(out)
-            say([f"列名を {n} 個戻しました → {out}", "ルールTOML に指定しました。「検証」で確かめてください。"])
+            say([f"列名を {n} 個戻しました → {out}", *([f"前のファイルは控えに残しました → {m.kept}"] if m.kept else []),
+                 "ルールTOML に指定しました。「検証」で確かめてください。"])
             nb.select(tab_log)
 
     def do_draft():
