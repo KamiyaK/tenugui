@@ -12,7 +12,7 @@ def keep_previous(path: str | Path, new: str) -> Path | None:
     if not p.is_file():
         return None
     old = p.read_bytes()
-    if old.replace(b"\r\n", b"\n") == new.encode("utf-8") or not old.strip():
+    if old.replace(b"\r\n", b"\n") == new.replace("\r\n", "\n").encode("utf-8") or not old.strip():
         return None
     n = 1
     while True:

@@ -10,6 +10,7 @@ from tenugui.backup import keep_previous
 from tenugui.cli import main
 from tenugui.core import config_from_dict, convert_rows
 from tenugui.discard import discarded
+from tenugui.mask import write_names
 
 
 def cfg(*fields, **top):
@@ -84,7 +85,7 @@ def test_counts_and_examples():
     v = check(cfg(STAR), [["1", "10kg"], ["2", "10kg"], ["3", "5V"], ["4", ""], ["5", "7"], ["6", "NG1"], ["7", "不明"]])
     assert v["ok"] and verdict(v) == "要確認"
     assert v["summary"]["discarded_cells"] == 3 and v["summary"]["lost_cells"] == 1      # 全部失った値は、欠落だけに数える
-    assert v["discarded"] == [{"column": "v", "count": 3, "distinct": 2, "examples": [
+    assert v["discarded"] == [{"column": "v", "replaced": False, "count": 3, "distinct": 2, "examples": [
         {"row": 1, "value": "10kg", "discarded": "kg", "count": 2}, {"row": 3, "value": "5V", "discarded": "V", "count": 1}]}]
 
 
@@ -92,6 +93,40 @@ def test_nothing_is_said_while_the_source_column_stays():
     c = config_from_dict({"schema_version": 1, "field": [{"src": "v", **STAR}]})
     v = check(c, [["1", "10kg"]])
     assert v["discarded"] == [] and verdict(v) == "OK"
+
+
+def test_replaced_column_counts_too():
+    c = config_from_dict({"schema_version": 1, "field": [{"src": "v", "number_only": True, "strip_units": ["*"]}]})
+    # 不明 と 10/20 は変換に失敗して元の値のまま残る。7 は何も捨てない
+    v = check(c, [["1", "10mm(要注意)"], ["2", "不明"], ["3", "10/20"], ["4", "7"], ["5", "NG1"], ["6", ""]])
+    assert v["ok"] and verdict(v) == "要確認" and v["summary"]["lost_cells"] == 0
+    assert v["discarded"] == [{"column": "v", "replaced": True, "count": 1, "distinct": 1, "examples": [
+        {"row": 1, "value": "10mm(要注意)", "discarded": "mm / 要注意", "count": 1}]}]
+
+
+def test_replaced_column_with_named_unit_or_a_copy_is_ok():
+    named = {"src": "v", "number_only": True, "strip_units": ["mm"]}
+    star = {**named, "strip_units": ["*"]}
+    assert verdict(check(config_from_dict({"schema_version": 1, "field": [named]}), [["1", "10mm"]])) == "OK"
+    assert verdict(check(config_from_dict({"schema_version": 1, "field": [{"src": "v", "to": "mm"}]}), [["1", "1cm"]])) == "OK"
+    copy = config_from_dict({"schema_version": 1, "field": [star, {"src": "v", "out": "元の値"}]})
+    assert verdict(check(copy, [["1", "10kg"]])) == "OK"            # 別の列に元の値が残っている
+
+
+def test_unmatched_form_keeps_the_raw_value():
+    c = config_from_dict({"schema_version": 1, "field": [{"src": "v", "case": [
+        {"pattern": "A{a}-#", "parts": {"a": {"out": "v"}}}, {"pattern": "#mm", "parts": {"n1": {"out": "v"}}}]}]})
+    v = check(c, [["1", "A10-2"], ["2", "5mm"], ["3", "不明"]])
+    assert [(d["count"], d["examples"][0]["discarded"]) for d in v["discarded"]] == [(1, "A / 2")]
+
+
+def test_check_and_convert_say_replaced(tmp_path, capsys):
+    i, r = tmp_path / "in.csv", tmp_path / "r.toml"
+    i.write_text("k,v\n1,20kg\n", encoding="utf-8")
+    r.write_text('schema_version = 1\n[[field]]\nsrc = "v"\nnumber_only = true\nstrip_units = ["*"]\n', encoding="utf-8")
+    say = "列「v」は、値の一部を捨てて元の列を置き換えています: 1 件（例: '20kg' の 'kg'）"
+    for cmd in ("check", "convert"):
+        assert main([cmd, str(i), "-c", str(r), "--fail-on", "warn"]) == 0 and say in capsys.readouterr().out
 
 
 def test_held_and_corrected_values(tmp_path, capsys):
@@ -173,3 +208,32 @@ def test_backup_never_overwrites(tmp_path):
     taken.write_text("人のファイル", encoding="utf-8")
     assert keep_previous(p, "b") == tmp_path / "r.bak2.toml"
     assert taken.read_text(encoding="utf-8") == "人のファイル"
+
+
+def test_unmask_keeps_the_hand_edited_file(tmp_path, capsys):
+    rules, out = tmp_path / "ai.toml", tmp_path / "ai_named.toml"
+    write_names(tmp_path / "in.csv", {"列1": "外径"})
+    names = tmp_path / "tenugui_out" / "in_columns.csv"
+    rules.write_bytes('schema_version = 1\r\n[[field]]\r\nsrc = "列1"\r\n'.encode())
+    cmd = ["unmask", str(rules), "--names", str(names), "-o", str(out)]
+    assert main(cmd) == 0 and main(cmd) == 0
+    assert "控え" not in capsys.readouterr().out
+    out.write_text("# 手直し\n", encoding="utf-8")
+    assert main(cmd) == 0
+    bak = tmp_path / "ai_named.bak1.toml"
+    assert f"前のファイルは控えに残しました → {bak}" in capsys.readouterr().out
+    assert bak.read_text(encoding="utf-8") == "# 手直し\n" and "外径" in out.read_text(encoding="utf-8")
+
+
+def test_ui_unmask_keeps_it_too(tmp_path):
+    pytest.importorskip("tkinter")
+    from tenugui.ui import Model
+    write_names(tmp_path / "in.csv", {"列1": "外径"})
+    rules, out = tmp_path / "ai.toml", tmp_path / "o.toml"
+    rules.write_text('schema_version = 1\n[[field]]\nsrc = "列1"\n', encoding="utf-8")
+    m, names = Model(), str(tmp_path / "tenugui_out" / "in_columns.csv")
+    m.unmask(str(rules), names, str(out))
+    assert m.kept is None
+    out.write_text("# 手直し\n", encoding="utf-8")
+    m.unmask(str(rules), names, str(out))
+    assert m.kept == tmp_path / "o.bak1.toml" and m.kept.read_text(encoding="utf-8") == "# 手直し\n"
